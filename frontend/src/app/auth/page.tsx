@@ -180,7 +180,7 @@ export default function AuthPage() {
                     <input
                       type="text"
                       required
-                      placeholder="Vrutik Patel"
+                      placeholder="Enter your full name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
@@ -195,7 +195,7 @@ export default function AuthPage() {
                   <input
                     type="email"
                     required
-                    placeholder="you@example.com"
+                    placeholder="Enter your email address"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-accent"

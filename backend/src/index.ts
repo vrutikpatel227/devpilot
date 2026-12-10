@@ -86,9 +86,9 @@ app.post("/api/auth/register", async (req, res) => {
     );
     res.status(201).json(out);
   } catch (err) {
-    res.status(409).json({
-      error: err instanceof Error ? err.message : "Registration failed.",
-    });
+    const msg = err instanceof Error ? err.message : "Registration failed.";
+    const status = msg.toLowerCase().includes("already exists") ? 409 : 500;
+    res.status(status).json({ error: msg });
   }
 });
 
@@ -571,6 +571,11 @@ app.post("/mcp", async (req, res) => {
 });
 
 if (require.main === module) {
+  store
+    .runInitialMigration()
+    .then((m) => console.log(`Startup migration: ${m.detail}`))
+    .catch((err) => console.error("Startup migration error:", err));
+
   app.listen(env.PORT, () => {
     console.log(
       `DevPilot backend listening on http://localhost:${env.PORT} (DB mode: ${store.mode})`

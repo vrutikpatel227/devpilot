@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Cpu, LogOut, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Cpu, LogOut, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
 
@@ -23,10 +23,12 @@ export default function AuthPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg(null);
     try {
       if (mode === "register") {
         await registerUser(name.trim(), email.trim(), password);
@@ -35,9 +37,14 @@ export default function AuthPage() {
       }
       router.push("/dashboard");
     } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to reach DevPilot backend. Please try again.";
+      setErrorMsg(message);
       pushToast({
         title: mode === "register" ? "Sign up failed" : "Sign in failed",
-        description: err instanceof Error ? err.message : "Check credentials.",
+        description: message,
         variant: "error",
       });
     } finally {
@@ -47,12 +54,15 @@ export default function AuthPage() {
 
   async function handleDeleteAccount() {
     setLoading(true);
+    setErrorMsg(null);
     try {
       await deleteAccount();
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to delete account.";
+      setErrorMsg(message);
       pushToast({
         title: "Failed to delete account",
-        description: err instanceof Error ? err.message : "Try again.",
+        description: message,
         variant: "error",
       });
     } finally {
@@ -87,9 +97,19 @@ export default function AuthPage() {
               </div>
             </div>
             <Badge variant={backendHealth?.ok ? "success" : "warning"} dot>
-              {backendHealth?.ok ? "Live" : "Offline"}
+              {backendHealth?.ok ? "Live" : "Checking..."}
             </Badge>
           </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-error/40 bg-error/10 p-3 text-xs text-error"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
           {mockUser.signedIn ? (
             <div className="space-y-4">
@@ -126,7 +146,7 @@ export default function AuthPage() {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-elevated p-1 border border-border-subtle">
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-elevated p-1">
                 {(
                   [
                     { id: "login", label: "Login" },
@@ -136,7 +156,10 @@ export default function AuthPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setMode(tab.id)}
+                    onClick={() => {
+                      setMode(tab.id);
+                      setErrorMsg(null);
+                    }}
                     className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       mode === tab.id
                         ? "bg-panel text-foreground shadow-sm"

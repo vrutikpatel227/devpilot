@@ -168,3 +168,34 @@ ALTER TABLE approvals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mcp_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE project_memory ENABLE ROW LEVEL SECURITY;
+
+-- Idempotent column upgrades for existing tables
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT 'Developer';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text NOT NULL DEFAULT '';
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS branch text NOT NULL DEFAULT 'devpilot/init';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS database_provider text NOT NULL DEFAULT 'Neon PostgreSQL';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS health_score integer NOT NULL DEFAULT 100;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS tech_stack jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS user_request text NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS dependencies jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approval_required boolean NOT NULL DEFAULT false;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS output text;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS error_details text;
+
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS project_id text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS title text NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS what_will_happen text NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS affected_resources jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS why_required text NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS potential_consequences text NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS command_or_diff_preview text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS requested_by_agent text NOT NULL DEFAULT 'DevPilot Agent';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS requested_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS action_summary text NOT NULL DEFAULT '';
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS secrets_masked boolean NOT NULL DEFAULT true;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'Success';

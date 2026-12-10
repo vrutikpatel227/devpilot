@@ -16,7 +16,7 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 const DEFAULT_MODELS = {
   openai: "gpt-4o",
@@ -215,12 +215,13 @@ export default function ConnectAIPage() {
   }
 
   const tokenDisplay = generatedKey || "dp_live_YOUR_GENERATED_KEY";
+  const chatGptDirectUrl = `${API_BASE_URL}/mcp/${tokenDisplay}`;
 
   const cursorClaudeConfig = `{
   "mcpServers": {
     "devpilot": {
       "transport": "streamable-http",
-      "url": "http://localhost:4100/mcp",
+      "url": "${API_BASE_URL}/mcp",
       "headers": {
         "Authorization": "Bearer ${tokenDisplay}"
       }
@@ -283,29 +284,38 @@ export default function ConnectAIPage() {
         </div>
 
         {generatedKey && (
-          <div className="rounded-xl border border-success/40 bg-success/10 p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs">
+          <div className="rounded-xl border border-success/40 bg-success/10 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-success flex items-center gap-1.5">
                 <KeyRound className="h-3.5 w-3.5" />
-                Generated MCP Key (Ready to paste)
+                Ready-to-Paste ChatGPT Plugin URL
               </span>
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
-                onClick={() => copyText("raw-key", generatedKey)}
+                onClick={() => copyText("direct-url", chatGptDirectUrl)}
               >
-                {copiedId === "raw-key" ? (
+                {copiedId === "direct-url" ? (
                   <Check className="h-3.5 w-3.5" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                Copy Key
+                Copy Full URL
               </Button>
             </div>
-            <p className="break-all rounded-lg border border-border-subtle bg-background p-2.5 font-mono text-xs text-foreground">
-              {generatedKey}
+            <p className="break-all rounded-lg border border-border-subtle bg-background p-2.5 font-mono text-xs text-accent">
+              {chatGptDirectUrl}
             </p>
+            <div className="flex items-center justify-between text-[11px] text-secondary">
+              <span className="truncate font-mono">Key: {generatedKey}</span>
+              <button
+                type="button"
+                onClick={() => copyText("raw-key", generatedKey)}
+                className="shrink-0 font-medium text-foreground hover:underline cursor-pointer"
+              >
+                Copy Key Only
+              </button>
+            </div>
           </div>
         )}
 
@@ -338,39 +348,28 @@ export default function ConnectAIPage() {
             <div className="space-y-3 rounded-xl border border-border-subtle bg-secondary-bg p-4 text-xs">
               <ol className="list-decimal space-y-1.5 pl-4 text-secondary">
                 <li>
-                  Expose port <code className="font-mono text-foreground">4100</code> with an
-                  HTTPS tunnel (e.g.{" "}
-                  <code className="font-mono text-foreground">
-                    cloudflared tunnel --url http://localhost:4100
-                  </code>{" "}
-                  or <code className="font-mono text-foreground">ngrok http 4100</code>).
+                  Click <strong>Generate MCP Key Now</strong> above to get your ready-to-paste URL.
                 </li>
                 <li>
-                  In ChatGPT → <strong>Settings / Connectors (MCP)</strong>, paste:
+                  In ChatGPT → <strong>Add custom MCP server</strong>, paste this Server URL and keep Authentication on <strong>No authentication</strong>:
                 </li>
               </ol>
               <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-background p-3 font-mono text-xs text-foreground">
-{`Server URL: https://<your-tunnel-domain>/mcp
-Authentication: Bearer Token
-Token: ${tokenDisplay}`}
+{`Server URL: ${chatGptDirectUrl}
+Authentication: No authentication`}
               </pre>
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() =>
-                  copyText(
-                    "chatgpt",
-                    `Server URL: https://<your-tunnel-domain>/mcp\nAuthentication: Bearer Token\nToken: ${tokenDisplay}`
-                  )
-                }
+                onClick={() => copyText("chatgpt", chatGptDirectUrl)}
               >
                 {copiedId === "chatgpt" ? (
                   <Check className="h-3.5 w-3.5" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                Copy ChatGPT Config
+                Copy ChatGPT Server URL
               </Button>
             </div>
           ) : (

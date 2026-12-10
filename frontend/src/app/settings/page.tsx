@@ -5,7 +5,7 @@ import { Check, Copy, KeyRound, LogOut, Plus, Save, Trash2 } from "lucide-react"
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 interface McpKeyItem {
   id: string;
@@ -104,6 +104,7 @@ export default function SettingsPage() {
   }
 
   const displayKey = newlyGeneratedKey || "<YOUR_GENERATED_DEVPILOT_KEY>";
+  const directMcpUrl = `${API_BASE_URL}/mcp/${displayKey}`;
 
   return (
     <AppShell>
@@ -161,28 +162,28 @@ export default function SettingsPage() {
                 New MCP Key Created (Copy now — shown once)
               </span>
               <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => handleCopy(newlyGeneratedKey)}
-              >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? "Copied" : "Copy Key"}
-              </Button>
-            </div>
-            <p className="break-all rounded-lg border border-border-subtle bg-background p-2.5 font-mono text-xs text-foreground">
-              {newlyGeneratedKey}
-            </p>
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => handleCopy(directMcpUrl)}
+            >
+              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              Copy Full URL
+            </Button>
           </div>
+          <p className="break-all rounded-lg border border-border-subtle bg-background p-2.5 font-mono text-xs text-accent">
+            {directMcpUrl}
+          </p>
+        </div>
         )}
 
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Plugin Config (Bearer Token)
+            Plugin Config (Direct URL or Bearer Token)
           </p>
           <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-background p-3 font-mono text-xs text-foreground">
-{`URL: http://localhost:4100/mcp   (or your HTTPS tunnel URL for ChatGPT web)
-Header: Authorization: Bearer ${displayKey}`}
+{`ChatGPT Server URL: ${directMcpUrl}
+OR Bearer Header:   Authorization: Bearer ${displayKey}`}
           </pre>
         </div>
 

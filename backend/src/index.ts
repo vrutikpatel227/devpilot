@@ -39,6 +39,18 @@ function getAuthUser(req: express.Request) {
   return authService.verifyToken(token);
 }
 
+function requireAuth(
+  req: express.Request,
+  res: express.Response
+): { sub: string; email: string; name: string } | null {
+  const claims = getAuthUser(req);
+  if (!claims) {
+    res.status(401).json({ error: "Authentication required. Please sign in." });
+    return null;
+  }
+  return claims;
+}
+
 // Health & System Readiness
 app.get("/api/health", async (_req, res) => {
   const db = await store.checkDatabaseHealth();
@@ -138,8 +150,9 @@ app.delete("/api/auth/account", async (req, res) => {
 
 // Projects
 app.get("/api/projects", async (req, res) => {
-  const claims = getAuthUser(req);
-  const projects = await store.listProjects(claims?.sub);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const projects = await store.listProjects(claims.sub);
   res.json({ projects });
 });
 
@@ -226,16 +239,18 @@ app.patch("/api/agents/:id", async (req, res) => {
 
 // Tasks & Orchestrator Plan
 app.get("/api/tasks", async (req, res) => {
-  const claims = getAuthUser(req);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
   const projectId =
     typeof req.query.projectId === "string" ? req.query.projectId : undefined;
-  const tasks = await store.listTasks(projectId, claims?.sub);
+  const tasks = await store.listTasks(projectId, claims.sub);
   res.json({ tasks });
 });
 
 app.delete("/api/tasks/:id", async (req, res) => {
-  const claims = getAuthUser(req);
-  const deleted = await store.deleteTask(req.params.id, claims?.sub);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const deleted = await store.deleteTask(req.params.id, claims.sub);
   if (!deleted) {
     res.status(404).json({ error: "Task not found." });
     return;
@@ -244,7 +259,8 @@ app.delete("/api/tasks/:id", async (req, res) => {
 });
 
 app.post("/api/orchestrator/plan", async (req, res) => {
-  const claims = getAuthUser(req);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
   const parsed = z
     .object({
       projectId: z.string().default("proj-default"),
@@ -256,7 +272,7 @@ app.post("/api/orchestrator/plan", async (req, res) => {
     return;
   }
   const plan = await orchestrator.createPlan({
-    userId: claims?.sub ?? "user-local",
+    userId: claims.sub,
     projectId: parsed.data.projectId,
     request: parsed.data.request,
   });
@@ -265,16 +281,18 @@ app.post("/api/orchestrator/plan", async (req, res) => {
 
 // SafeGuard Approvals
 app.get("/api/approvals", async (req, res) => {
-  const claims = getAuthUser(req);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
   const projectId =
     typeof req.query.projectId === "string" ? req.query.projectId : undefined;
-  const approvals = await store.listApprovals(projectId, claims?.sub);
+  const approvals = await store.listApprovals(projectId, claims.sub);
   res.json({ approvals });
 });
 
 app.delete("/api/approvals/:id", async (req, res) => {
-  const claims = getAuthUser(req);
-  const deleted = await store.deleteApproval(req.params.id, claims?.sub);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const deleted = await store.deleteApproval(req.params.id, claims.sub);
   if (!deleted) {
     res.status(404).json({ error: "Approval not found." });
     return;
@@ -322,6 +340,8 @@ app.post("/api/approvals/:id/decide", async (req, res) => {
 
 // Audit Log & DevBridge
 app.get("/api/audit-logs", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
   const projectId =
     typeof req.query.projectId === "string" ? req.query.projectId : undefined;
   const logs = await runLog.list(projectId);
@@ -357,13 +377,15 @@ app.get("/api/github/repos", async (_req, res) => {
 
 // MCP Connection Keys (for ChatGPT / Claude / Cursor)
 app.get("/api/mcp-keys", async (req, res) => {
-  const claims = getAuthUser(req);
-  const keys = await authService.listMcpKeys(claims?.sub);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const keys = await authService.listMcpKeys(claims.sub);
   res.json({ keys });
 });
 
 app.post("/api/mcp-keys", async (req, res) => {
-  const claims = getAuthUser(req);
+  const claims = requireAuth(req, res);
+  if (!claims) return;
   const parsed = z
     .object({ label: z.string().min(1).max(60).default("ChatGPT Connector") })
     .safeParse(req.body ?? {});
@@ -371,7 +393,7 @@ app.post("/api/mcp-keys", async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const userId = claims?.sub ?? "user-local";
+  const userId = claims.sub;
   const created = await authService.generateMcpKey(userId, parsed.data.label);
   await runLog.record({
     userId,

@@ -87,6 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toasts,
     dismissToast,
     mockUser,
+    authLoading,
     logoutUser,
     backendHealth,
   } = useDevPilot();
@@ -96,6 +97,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
+
+  useEffect(() => {
+    if (!authLoading && !mockUser.signedIn) {
+      router.replace("/auth");
+    }
+  }, [authLoading, mockUser.signedIn, router]);
 
   const pendingApprovals = approvals.filter((a) => a.status === "Pending");
   const currentNav = ALL_NAV_ITEMS.find((i) => i.href === pathname);
@@ -169,6 +176,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </div>
     ));
+  }
+
+  if (authLoading || !mockUser.signedIn) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-background text-foreground">
+        <div className="surface-card flex items-center gap-3 rounded-xl px-5 py-3 text-xs">
+          <Cpu className="h-4 w-4 animate-pulse text-accent" />
+          <span>
+            {authLoading
+              ? "Verifying DevPilot session..."
+              : "Authentication required — redirecting to Sign In..."}
+          </span>
+        </div>
+      </div>
+    );
   }
 
   return (

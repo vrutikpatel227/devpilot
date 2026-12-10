@@ -62,8 +62,17 @@ describe("DevPilot Backend Integration & MCP Auth", () => {
     const unauth = await request(app).post("/mcp").send({});
     expect(unauth.status).toBe(401);
 
+    const reg = await request(app)
+      .post("/api/auth/register")
+      .send({
+        email: `mcp-${Date.now()}@devpilot.dev`,
+        password: "strong-password-123",
+        name: "MCP Owner",
+      });
+
     const keyResp = await request(app)
       .post("/api/mcp-keys")
+      .set("Authorization", `Bearer ${reg.body.token}`)
       .send({ label: "Vitest MCP Client" });
     expect(keyResp.status).toBe(201);
     const { rawKey, key } = keyResp.body as {
@@ -88,7 +97,9 @@ describe("DevPilot Backend Integration & MCP Auth", () => {
       });
     expect(initResp.status).toBe(200);
 
-    const revokeResp = await request(app).delete(`/api/mcp-keys/${key.id}`);
+    const revokeResp = await request(app)
+      .delete(`/api/mcp-keys/${key.id}`)
+      .set("Authorization", `Bearer ${reg.body.token}`);
     expect(revokeResp.status).toBe(200);
 
     const afterRevoke = await request(app)
@@ -99,8 +110,22 @@ describe("DevPilot Backend Integration & MCP Auth", () => {
   });
 
   it("creates dependency-ordered tasks for specialist agents via orchestrator", async () => {
+    const unauthPlan = await request(app)
+      .post("/api/orchestrator/plan")
+      .send({ projectId: "proj-default", request: "Test" });
+    expect(unauthPlan.status).toBe(401);
+
+    const reg = await request(app)
+      .post("/api/auth/register")
+      .send({
+        email: `orch-${Date.now()}@devpilot.dev`,
+        password: "strong-password-123",
+        name: "Orch User",
+      });
+
     const res = await request(app)
       .post("/api/orchestrator/plan")
+      .set("Authorization", `Bearer ${reg.body.token}`)
       .send({
         projectId: "proj-default",
         request: "Build a backend REST API with Neon database and tests",

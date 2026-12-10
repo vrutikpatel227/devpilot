@@ -281,7 +281,7 @@ export default function LandingPage() {
               specialized AI agents to plan, build, debug, test and ship software.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <Link href="/workspace">
+              <Link href={mockUser.signedIn ? "/workspace" : "/auth"}>
                 <Button size="lg">
                   Start Building
                   <ArrowRight className="h-4 w-4" />
@@ -644,7 +644,7 @@ export default function LandingPage() {
               Your development workflow, coordinated by one intelligent AI system.
             </p>
             <div className="pt-2">
-              <Link href="/workspace">
+              <Link href={mockUser.signedIn ? "/workspace" : "/auth"}>
                 <Button size="lg">
                   Get Started with DevPilot
                   <ArrowRight className="h-4 w-4" />

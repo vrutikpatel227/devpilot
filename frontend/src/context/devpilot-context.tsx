@@ -82,6 +82,7 @@ interface DevPilotContextValue {
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
   mockUser: AuthUser;
+  authLoading: boolean;
   loginUser: (email: string, password: string) => Promise<void>;
   registerUser: (name: string, email: string, password: string) => Promise<void>;
   logoutUser: () => void;
@@ -112,6 +113,7 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     email: "Not signed in",
     signedIn: false,
   });
+  const [authLoading, setAuthLoading] = useState(true);
   const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
 
   useEffect(() => {
@@ -134,12 +136,17 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshData = useCallback(async () => {
-    const health = await fetchBackendHealth();
-    if (health) setBackendHealth(health);
-    if (!health?.ok) return;
+    try {
+      const health = await fetchBackendHealth();
+      if (health) setBackendHealth(health);
+      if (!health?.ok) return;
 
-    const token = getAuthToken();
-    if (token) {
+      const token = getAuthToken();
+      if (!token) {
+        setMockUser({ id: "", name: "Guest", email: "Not signed in", signedIn: false });
+        return;
+      }
+
       try {
         const me = await apiFetch<{
           user: { id: string; email: string; name: string };
@@ -153,10 +160,9 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setAuthToken(null);
         setMockUser({ id: "", name: "Guest", email: "Not signed in", signedIn: false });
+        return;
       }
-    }
 
-    try {
       const [projRes, agentRes, taskRes, aprRes, logRes] = await Promise.all([
         apiFetch<{ projects: Project[] }>("/api/projects"),
         apiFetch<{ agents: SpecialistAgent[] }>("/api/agents"),
@@ -184,6 +190,8 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
       setAuditLogs(logRes.logs);
     } catch {
       // Backend unreachable or unauthorized
+    } finally {
+      setAuthLoading(false);
     }
   }, []);
 
@@ -466,6 +474,7 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         pushToast,
         dismissToast,
         mockUser,
+        authLoading,
         loginUser,
         registerUser,
         logoutUser,

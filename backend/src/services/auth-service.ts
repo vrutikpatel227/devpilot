@@ -111,7 +111,7 @@ export class AuthService {
   async generateMcpKey(userId: string, label: string) {
     const rawKey = `dp_live_${crypto.randomBytes(24).toString("hex")}`;
     const record: McpKeyRecord = {
-      id: `key-${crypto.randomUUID().slice(0, 8)}`,
+      id: crypto.randomUUID(),
       userId,
       label: label.trim() || "ChatGPT / MCP Client",
       prefix: `${rawKey.slice(0, 14)}...${rawKey.slice(-4)}`,
@@ -156,6 +156,10 @@ export class AuthService {
       createdAt: updated.createdAt,
       revokedAt: updated.revokedAt,
     };
+  }
+
+  async deleteAccount(userId: string): Promise<boolean> {
+    return this.store.deleteUser(userId);
   }
 
   async verifyMcpBearer(authHeader?: string): Promise<boolean> {

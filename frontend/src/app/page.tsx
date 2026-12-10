@@ -22,6 +22,7 @@ import {
   Layers,
   Layout,
   Lock,
+  LogOut,
   Rocket,
   Server,
   ShieldCheck,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { OrchestrationHero } from "@/components/landing/orchestration-hero";
+import { useDevPilot } from "@/context/devpilot-context";
 
 const AGENT_LOOP = [
   {
@@ -186,6 +188,7 @@ const LIFECYCLE = [
 ];
 
 export default function LandingPage() {
+  const { mockUser, logoutUser } = useDevPilot();
   const [selectedAgent, setSelectedAgent] = useState<(typeof SHOWCASE_AGENTS)[number] | null>(
     SHOWCASE_AGENTS[0]
   );
@@ -231,22 +234,39 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2">
-            <Link href="/auth">
-              <Button variant="ghost" size="sm">
-                Sign in
-              </Button>
-            </Link>
-            <Link href="/workspace">
-              <Button size="sm">
-                Get Started
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            </Link>
+            {mockUser.signedIn ? (
+              <>
+                <Link href="/dashboard">
+                  <Button size="sm">
+                    Dashboard
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+                <Button variant="ghost" size="sm" onClick={logoutUser} title="Logout">
+                  <LogOut className="h-3.5 w-3.5" />
+                  Logout
+                </Button>
+              </>
+            ) : (
+              <>
+                <Link href="/auth">
+                  <Button variant="ghost" size="sm">
+                    Sign in
+                  </Button>
+                </Link>
+                <Link href="/auth">
+                  <Button size="sm">
+                    Get Started
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-24 px-4 py-12 sm:px-6 sm:py-16">
+      <main className="mx-auto max-w-6xl space-y-16 px-4 py-10 sm:px-6 sm:py-14">
         {/* Section 1 — Hero */}
         <section id="product" className="space-y-10">
           <div className="mx-auto max-w-3xl space-y-5 text-center">

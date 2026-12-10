@@ -2,7 +2,7 @@
 
 import React from "react";
 import { motion } from "framer-motion";
-import { Check, ShieldCheck, X } from "lucide-react";
+import { Check, ShieldCheck, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import {
   Badge,
@@ -15,7 +15,7 @@ import { useDevPilot } from "@/context/devpilot-context";
 import { formatRelativeTime } from "@/lib/utils";
 
 export default function ApprovalsPage() {
-  const { approvals, decideApproval } = useDevPilot();
+  const { approvals, decideApproval, deleteApproval } = useDevPilot();
 
   const pending = approvals.filter((a) => a.status === "Pending");
   const decided = approvals.filter((a) => a.status !== "Pending");
@@ -148,11 +148,21 @@ export default function ApprovalsPage() {
                     {item.actionType} • {item.projectName}
                   </p>
                 </div>
-                <Badge
-                  variant={item.status === "Approved" ? "success" : "error"}
-                >
-                  {item.status}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant={item.status === "Approved" ? "success" : "error"}
+                  >
+                    {item.status}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => deleteApproval(item.id)}
+                    title="Delete approval record from database"
+                    className="rounded-md p-1.5 text-muted hover:bg-error/10 hover:text-error cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </Card>
             ))}
           </div>

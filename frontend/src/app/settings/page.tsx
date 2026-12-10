@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Plus, Save, Trash2 } from "lucide-react";
+import { Check, Copy, KeyRound, LogOut, Plus, Save, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
@@ -16,7 +16,15 @@ interface McpKeyItem {
 }
 
 export default function SettingsPage() {
-  const { theme, toggleTheme, pushToast, backendHealth } = useDevPilot();
+  const {
+    theme,
+    toggleTheme,
+    pushToast,
+    backendHealth,
+    mockUser,
+    logoutUser,
+    deleteAccount,
+  } = useDevPilot();
   const [aiProvider, setAiProvider] = useState("OpenAI / Anthropic Adapter");
   const [dbProvider, setDbProvider] = useState("Supabase PostgreSQL");
   const [devBridgeUrl, setDevBridgeUrl] = useState("http://localhost:4200/mcp");
@@ -69,13 +77,13 @@ export default function SettingsPage() {
 
   async function handleRevokeKey(id: string) {
     try {
-      const res = await apiFetch<{ key: McpKeyItem }>(`/api/mcp-keys/${id}`, {
+      await apiFetch(`/api/mcp-keys/${id}?permanent=true`, {
         method: "DELETE",
       });
-      setMcpKeys((prev) => prev.map((k) => (k.id === id ? res.key : k)));
-      pushToast({ title: "MCP Key Revoked", variant: "warning" });
+      setMcpKeys((prev) => prev.filter((k) => k.id !== id));
+      pushToast({ title: "MCP Key Deleted from Database", variant: "warning" });
     } catch {
-      pushToast({ title: "Failed to revoke key", variant: "error" });
+      pushToast({ title: "Failed to delete key", variant: "error" });
     }
   }
 
@@ -327,6 +335,52 @@ Header: Authorization: Bearer ${displayKey}`}
           </div>
         </Card>
       </form>
+
+      {/* Account & Danger Zone */}
+      <Card className="mt-6 space-y-4 border-error/30">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">
+              Account &amp; Database Cleanup
+            </h2>
+            <p className="text-xs text-secondary">
+              {mockUser.signedIn
+                ? `Signed in as ${mockUser.name} (${mockUser.email})`
+                : "Sign in to manage or delete your account."}
+            </p>
+          </div>
+          {mockUser.signedIn && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={logoutUser}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Logout
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={() =>
+                  deleteAccount().catch((err) =>
+                    pushToast({
+                      title: "Delete account failed",
+                      description: err instanceof Error ? err.message : "Try again.",
+                      variant: "error",
+                    })
+                  )
+                }
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Account &amp; All Data
+              </Button>
+            </div>
+          )}
+        </div>
+      </Card>
     </AppShell>
   );
 }

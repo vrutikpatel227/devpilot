@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import {
   ApprovalRequest,
@@ -16,17 +16,35 @@ import {
   ToastItem,
 } from "@/types/devpilot";
 import {
-  MOCK_AGENTS,
-  MOCK_APPROVALS,
-  MOCK_AUDIT_LOGS,
-  MOCK_CHAT_MESSAGES,
-  MOCK_DEPLOYMENTS,
-  MOCK_ERRORS,
-  MOCK_PROJECTS,
-  MOCK_TASKS,
-  MOCK_TEST_SUITES,
-} from "@/data/mock-data";
-import { apiFetch, BackendHealth, fetchBackendHealth } from "@/lib/api";
+  apiFetch,
+  BackendHealth,
+  fetchBackendHealth,
+  getAuthToken,
+  setAuthToken,
+} from "@/lib/api";
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  signedIn: boolean;
+}
+
+const DEFAULT_FALLBACK_PROJECT: Project = {
+  id: "proj-empty",
+  name: "No Project Yet",
+  description: "Sign in and create your first project.",
+  workspacePath: "C:\\devpilot-workspace",
+  repositoryUrl: "",
+  branch: "devpilot/init",
+  framework: "Next.js + TypeScript",
+  databaseProvider: "Neon PostgreSQL",
+  status: "Idle",
+  healthScore: 100,
+  lastActive: new Date().toISOString(),
+  devBridgeConnected: false,
+  techStack: [],
+};
 
 interface DevPilotContextValue {
   theme: "dark" | "light";
@@ -41,15 +59,18 @@ interface DevPilotContextValue {
     workspacePath: string;
     repositoryUrl: string;
     databaseProvider: Project["databaseProvider"];
-  }) => void;
+  }) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
   agents: SpecialistAgent[];
-  toggleAgent: (id: string) => void;
+  toggleAgent: (id: string) => Promise<void>;
   tasks: DevTask[];
   updateTaskStatus: (id: string, status: TaskStatus) => void;
+  deleteTask: (id: string) => Promise<void>;
   approvals: ApprovalRequest[];
-  decideApproval: (id: string, decision: "Approved" | "Rejected") => void;
+  decideApproval: (id: string, decision: "Approved" | "Rejected") => Promise<void>;
+  deleteApproval: (id: string) => Promise<void>;
   chatMessages: ChatMessage[];
-  sendChatMessage: (content: string) => void;
+  sendChatMessage: (content: string) => Promise<void>;
   isOrchestrating: boolean;
   testSuites: TestSuite[];
   runTestSuite: (id: string) => void;
@@ -60,40 +81,38 @@ interface DevPilotContextValue {
   toasts: ToastItem[];
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
-  mockUser: { name: string; email: string; signedIn: boolean };
-  signInMockUser: (email: string, name?: string) => void;
-  signOutMockUser: () => void;
+  mockUser: AuthUser;
+  loginUser: (email: string, password: string) => Promise<void>;
+  registerUser: (name: string, email: string, password: string) => Promise<void>;
+  logoutUser: () => void;
+  deleteAccount: () => Promise<void>;
   backendHealth: BackendHealth | null;
+  refreshData: () => Promise<void>;
 }
 
 const DevPilotContext = createContext<DevPilotContextValue | null>(null);
 
 export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [projects, setProjects] = useState<Project[]>(MOCK_PROJECTS);
-  const [activeProjectId, setActiveProjectId] = useState<string>(MOCK_PROJECTS[0].id);
-  const [agents, setAgents] = useState<SpecialistAgent[]>(MOCK_AGENTS);
-  const [tasks, setTasks] = useState<DevTask[]>(MOCK_TASKS);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>(MOCK_APPROVALS);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(MOCK_CHAT_MESSAGES);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>("");
+  const [agents, setAgents] = useState<SpecialistAgent[]>([]);
+  const [tasks, setTasks] = useState<DevTask[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isOrchestrating, setIsOrchestrating] = useState(false);
-  const [testSuites, setTestSuites] = useState<TestSuite[]>(MOCK_TEST_SUITES);
-  const [errors] = useState<ErrorReport[]>(MOCK_ERRORS);
-  const [deployments, setDeployments] = useState<DeploymentRecord[]>(MOCK_DEPLOYMENTS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(MOCK_AUDIT_LOGS);
+  const [testSuites, setTestSuites] = useState<TestSuite[]>([]);
+  const [errors] = useState<ErrorReport[]>([]);
+  const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [mockUser, setMockUser] = useState({
-    name: "Vrutik Patel",
-    email: "vrutik@devpilot.dev",
-    signedIn: true,
+  const [mockUser, setMockUser] = useState<AuthUser>({
+    id: "",
+    name: "Guest",
+    email: "Not signed in",
+    signedIn: false,
   });
   const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
-
-  useEffect(() => {
-    fetchBackendHealth().then((h) => {
-      if (h) setBackendHealth(h);
-    });
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -106,16 +125,76 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     }
   }, [theme]);
 
-  const activeProject =
-    projects.find((p) => p.id === activeProjectId) ?? projects[0];
-
-  function pushToast(toast: Omit<ToastItem, "id">) {
+  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { ...toast, id }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
-  }
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    const health = await fetchBackendHealth();
+    if (health) setBackendHealth(health);
+    if (!health?.ok) return;
+
+    const token = getAuthToken();
+    if (token) {
+      try {
+        const me = await apiFetch<{
+          user: { id: string; email: string; name: string };
+        }>("/api/auth/me");
+        setMockUser({
+          id: me.user.id,
+          name: me.user.name,
+          email: me.user.email,
+          signedIn: true,
+        });
+      } catch {
+        setAuthToken(null);
+        setMockUser({ id: "", name: "Guest", email: "Not signed in", signedIn: false });
+      }
+    }
+
+    try {
+      const [projRes, agentRes, taskRes, aprRes, logRes] = await Promise.all([
+        apiFetch<{ projects: Project[] }>("/api/projects"),
+        apiFetch<{ agents: SpecialistAgent[] }>("/api/agents"),
+        apiFetch<{ tasks: DevTask[] }>("/api/tasks"),
+        apiFetch<{ approvals: ApprovalRequest[] }>("/api/approvals"),
+        apiFetch<{ logs: AuditLogEntry[] }>("/api/audit-logs"),
+      ]);
+
+      setProjects(projRes.projects);
+      if (projRes.projects.length > 0) {
+        setActiveProjectId((prev) =>
+          projRes.projects.some((p) => p.id === prev)
+            ? prev
+            : projRes.projects[0].id
+        );
+      }
+      setAgents(
+        agentRes.agents.map((a) => ({
+          ...a,
+          avgDuration: a.avgDuration || "—",
+        }))
+      );
+      setTasks(taskRes.tasks);
+      setApprovals(aprRes.approvals);
+      setAuditLogs(logRes.logs);
+    } catch {
+      // Backend unreachable or unauthorized
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
+
+  const activeProject =
+    projects.find((p) => p.id === activeProjectId) ??
+    projects[0] ??
+    DEFAULT_FALLBACK_PROJECT;
 
   function dismissToast(id: string) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -125,7 +204,76 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   }
 
-  function createProject(input: {
+  async function loginUser(email: string, password: string) {
+    const res = await apiFetch<{
+      user: { id: string; email: string; name: string };
+      token: string;
+    }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    setAuthToken(res.token);
+    setMockUser({
+      id: res.user.id,
+      email: res.user.email,
+      name: res.user.name,
+      signedIn: true,
+    });
+    pushToast({
+      title: "Signed in",
+      description: `Welcome back, ${res.user.name}`,
+      variant: "success",
+    });
+    await refreshData();
+  }
+
+  async function registerUser(name: string, email: string, password: string) {
+    const res = await apiFetch<{
+      user: { id: string; email: string; name: string };
+      token: string;
+    }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password }),
+    });
+    setAuthToken(res.token);
+    setMockUser({
+      id: res.user.id,
+      email: res.user.email,
+      name: res.user.name,
+      signedIn: true,
+    });
+    pushToast({
+      title: "Account created",
+      description: `Saved in Neon PostgreSQL for ${res.user.email}`,
+      variant: "success",
+    });
+    await refreshData();
+  }
+
+  function logoutUser() {
+    setAuthToken(null);
+    setMockUser({ id: "", name: "Guest", email: "Not signed in", signedIn: false });
+    setProjects([]);
+    setTasks([]);
+    setApprovals([]);
+    setChatMessages([]);
+    setAuditLogs([]);
+    pushToast({ title: "Logged out", variant: "info" });
+  }
+
+  async function deleteAccount() {
+    await apiFetch<{ deleted: boolean }>("/api/auth/account", {
+      method: "DELETE",
+    });
+    logoutUser();
+    pushToast({
+      title: "Account permanently deleted",
+      description: "Removed user and all associated data from database.",
+      variant: "warning",
+    });
+  }
+
+  async function createProject(input: {
     name: string;
     description: string;
     framework: string;
@@ -133,46 +281,41 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     repositoryUrl: string;
     databaseProvider: Project["databaseProvider"];
   }) {
-    const newProj: Project = {
-      id: `proj-${Date.now().toString(36)}`,
-      name: input.name,
-      description: input.description || "New DevPilot-managed software project.",
-      workspacePath: input.workspacePath || `C:\\devpilot-workspace\\${input.name.toLowerCase().replace(/\s+/g, "-")}`,
-      repositoryUrl: input.repositoryUrl || "Not connected",
-      branch: "devpilot/init",
-      framework: input.framework || "Next.js + TypeScript",
-      databaseProvider: input.databaseProvider,
-      status: "Idle",
-      healthScore: 100,
-      lastActive: new Date().toISOString(),
-      devBridgeConnected: true,
-      techStack: [input.framework || "TypeScript", input.databaseProvider.split(" ")[0]],
-    };
-    setProjects((prev) => [newProj, ...prev]);
-    setActiveProjectId(newProj.id);
+    const res = await apiFetch<{ project: Project }>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    setProjects((prev) => [res.project, ...prev]);
+    setActiveProjectId(res.project.id);
     pushToast({
-      title: "Project created (Mock)",
-      description: `Switched active workspace to ${newProj.name}.`,
+      title: "Project created",
+      description: `Saved ${res.project.name} to database.`,
       variant: "success",
     });
   }
 
-  function toggleAgent(id: string) {
-    setAgents((prev) =>
-      prev.map((a) => {
-        if (a.id !== id) return a;
-        const nextEnabled = !a.enabled;
-        return {
-          ...a,
-          enabled: nextEnabled,
-          status: nextEnabled ? "Idle" : "Disabled",
-        };
-      })
-    );
-    pushToast({
-      title: "Agent status updated (Mock)",
-      variant: "info",
+  async function deleteProject(id: string) {
+    await apiFetch<{ deleted: boolean }>(`/api/projects/${id}`, {
+      method: "DELETE",
     });
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    setTasks((prev) => prev.filter((t) => t.projectId !== id));
+    setApprovals((prev) => prev.filter((a) => a.projectId !== id));
+    pushToast({
+      title: "Project deleted from database",
+      variant: "warning",
+    });
+  }
+
+  async function toggleAgent(id: string) {
+    const target = agents.find((a) => a.id === id);
+    if (!target) return;
+    const res = await apiFetch<{ agent: SpecialistAgent }>(`/api/agents/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: !target.enabled }),
+    });
+    setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, ...res.agent } : a)));
+    pushToast({ title: "Agent status updated", variant: "info" });
   }
 
   function updateTaskStatus(id: string, status: TaskStatus) {
@@ -182,70 +325,48 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...t,
               status,
-              completionTime: status === "Completed" ? new Date().toISOString() : t.completionTime,
+              completionTime:
+                status === "Completed" ? new Date().toISOString() : t.completionTime,
             }
           : t
       )
     );
-    pushToast({
-      title: `Task ${id} → ${status} (Mock)`,
-      variant: status === "Failed" || status === "Cancelled" ? "warning" : "info",
-    });
   }
 
-  function decideApproval(id: string, decision: "Approved" | "Rejected") {
-    const target = approvals.find((a) => a.id === id);
-    setApprovals((prev) =>
-      prev.map((a) =>
-        a.id === id ? { ...a, status: decision, decidedAt: new Date().toISOString() } : a
-      )
+  async function deleteTask(id: string) {
+    await apiFetch<{ deleted: boolean }>(`/api/tasks/${id}`, {
+      method: "DELETE",
+    });
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    pushToast({ title: `Task ${id} deleted from database`, variant: "warning" });
+  }
+
+  async function decideApproval(id: string, decision: "Approved" | "Rejected") {
+    const res = await apiFetch<{ approval: ApprovalRequest }>(
+      `/api/approvals/${id}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      }
     );
-    if (target) {
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === target.taskId
-            ? {
-                ...t,
-                status: decision === "Approved" ? "Completed" : "Cancelled",
-                completionTime: new Date().toISOString(),
-                output:
-                  decision === "Approved"
-                    ? "Simulated SafeGuard approval granted; action logged."
-                    : "Rejected by user in SafeGuard.",
-              }
-            : t
-        )
-      );
-      setAuditLogs((prev) => [
-        {
-          id: `AUD-${Math.floor(706 + Math.random() * 200)}`,
-          projectId: target.projectId,
-          projectName: target.projectName,
-          agentName: "SafeGuard Agent",
-          toolName:
-            decision === "Approved" ? "devpilot_approve_action" : "devpilot_reject_action",
-          actionSummary: `${decision}: ${target.title}`,
-          inputSummary: `approvalId=${target.id} (Simulated Phase 1)`,
-          resultSummary:
-            decision === "Approved"
-              ? "Marked approved in mock UI"
-              : "Operation cancelled before execution",
-          approvedByUser: decision === "Approved",
-          secretsMasked: true,
-          timestamp: new Date().toISOString(),
-          status: decision === "Approved" ? "Success" : "Blocked",
-        },
-        ...prev,
-      ]);
-    }
+    setApprovals((prev) => prev.map((a) => (a.id === id ? res.approval : a)));
     pushToast({
-      title: `SafeGuard ${decision} (Simulated)`,
-      description: target ? target.title : id,
+      title: `SafeGuard ${decision}`,
+      description: res.approval.title,
       variant: decision === "Approved" ? "success" : "warning",
     });
+    await refreshData();
   }
 
-  function sendChatMessage(content: string) {
+  async function deleteApproval(id: string) {
+    await apiFetch<{ deleted: boolean }>(`/api/approvals/${id}`, {
+      method: "DELETE",
+    });
+    setApprovals((prev) => prev.filter((a) => a.id !== id));
+    pushToast({ title: "Approval record deleted", variant: "warning" });
+  }
+
+  async function sendChatMessage(content: string) {
     const trimmed = content.trim();
     if (!trimmed || isOrchestrating) return;
 
@@ -259,145 +380,59 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     setChatMessages((prev) => [...prev, userMsg]);
     setIsOrchestrating(true);
 
-    setTimeout(async () => {
-      try {
-        if (backendHealth?.ok) {
-          const res = await apiFetch<{
-            usedExternalLLM: boolean;
-            llmNote?: string;
-            tasks: DevTask[];
-          }>("/api/orchestrator/plan", {
-            method: "POST",
-            body: JSON.stringify({
-              projectId: activeProject.id,
-              request: trimmed,
-            }),
-          });
-          const reply: ChatMessage = {
-            id: `msg-${Date.now() + 1}`,
-            projectId: activeProject.id,
-            role: "orchestrator",
-            content: res.usedExternalLLM
-              ? res.llmNote || `Planned ${res.tasks.length} task(s) via DevPilot backend.`
-              : `**DevPilot Backend Plan** for **${activeProject.name}** (${res.llmNote ?? "local intent routing"}):`,
-            timestamp: new Date().toISOString(),
-            isSimulated: false,
-            planSteps: res.tasks.map((t, idx) => ({
-              step: idx + 1,
-              agent: t.assignedAgent,
-              summary: t.title,
-              status: t.status,
-            })),
-          };
-          setChatMessages((prev) => [...prev, reply]);
-          setIsOrchestrating(false);
-          return;
-        }
-      } catch {
-        // Fall through to offline notice
-      }
-
+    try {
+      const res = await apiFetch<{
+        usedExternalLLM: boolean;
+        llmNote?: string;
+        tasks: DevTask[];
+      }>("/api/orchestrator/plan", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: activeProject.id,
+          request: trimmed,
+        }),
+      });
+      setTasks((prev) => [...res.tasks, ...prev]);
       const reply: ChatMessage = {
         id: `msg-${Date.now() + 1}`,
         projectId: activeProject.id,
         role: "orchestrator",
-        content: `**Offline Preview Plan** for **${activeProject.name}**:\n\nI understood your request: *"${trimmed}"*. Start the DevPilot backend on \`localhost:4100\` to execute live orchestration and SafeGuard approvals.`,
+        content: res.usedExternalLLM
+          ? res.llmNote || `Planned ${res.tasks.length} task(s).`
+          : `**DevPilot Orchestrator Plan** for **${activeProject.name}** (${res.llmNote ?? "local intent routing"}):`,
         timestamp: new Date().toISOString(),
-        isSimulated: true,
-        planSteps: [
-          {
-            step: 1,
-            agent: "ProjectPlanner Agent",
-            summary: "Break down request into scoped tasks and verify dependencies",
-            status: "Completed",
-          },
-          {
-            step: 2,
-            agent: "CodeArchitect Agent",
-            summary: `Validate module boundaries for ${activeProject.framework}`,
-            status: "In Progress",
-          },
-          {
-            step: 3,
-            agent: "SafeGuard Agent",
-            summary: "Gate any workspace writes or terminal commands for your approval",
-            status: "Waiting for Approval",
-          },
-        ],
+        isSimulated: false,
+        planSteps: res.tasks.map((t, idx) => ({
+          step: idx + 1,
+          agent: t.assignedAgent,
+          summary: t.title,
+          status: t.status,
+        })),
       };
       setChatMessages((prev) => [...prev, reply]);
+    } catch (err) {
+      pushToast({
+        title: "Orchestrator request failed",
+        description: err instanceof Error ? err.message : "Check backend connection.",
+        variant: "error",
+      });
+    } finally {
       setIsOrchestrating(false);
-    }, 350);
+    }
   }
 
   function runTestSuite(id: string) {
     setTestSuites((prev) =>
       prev.map((s) => (s.id === id ? { ...s, status: "Running" } : s))
     );
-    setTimeout(() => {
-      setTestSuites((prev) =>
-        prev.map((s) =>
-          s.id === id
-            ? {
-                ...s,
-                status: "Passed",
-                passed: s.total,
-                failed: 0,
-                lastRun: new Date().toISOString(),
-              }
-            : s
-        )
-      );
-      pushToast({
-        title: "Simulated test run complete",
-        description: "All assertions passed in Phase 1 mock runner.",
-        variant: "success",
-      });
-    }, 800);
   }
 
   function triggerPreviewDeploy() {
-    const newDep: DeploymentRecord = {
-      id: `dep-${Date.now().toString(36)}`,
-      projectId: activeProject.id,
-      provider: "Vercel",
-      environment: "Preview",
-      branch: activeProject.branch,
-      commitHash: "a1b2c3d",
-      status: "Ready",
-      url: `https://${activeProject.name.toLowerCase().replace(/\s+/g, "-")}-preview.vercel.app`,
-      createdAt: new Date().toISOString(),
-      duration: "41s (Simulated)",
-      logs: [
-        "[Mock] Preparing preview build...",
-        "[Mock] Validating environment configuration...",
-        "[Mock] Preview ready (no real deployment executed in Phase 1).",
-      ],
-    };
-    setDeployments((prev) => [newDep, ...prev]);
     pushToast({
-      title: "Simulated preview created",
-      description: "Phase 1 mock mode — no real Vercel deployment was triggered.",
+      title: "Use Render / Vercel",
+      description: "Deployments are managed via your connected hosting provider.",
       variant: "info",
     });
-  }
-
-  function signInMockUser(email: string, name?: string) {
-    setMockUser({
-      email,
-      name: name || email.split("@")[0],
-      signedIn: true,
-    });
-    pushToast({
-      title: "Signed in (Phase 1 Mock Auth)",
-      description: `Welcome, ${name || email}`,
-      variant: "success",
-    });
-  }
-
-  function signOutMockUser() {
-    setMockUser((prev) => ({ ...prev, signedIn: false }));
-    pushToast({ title: "Signed out (Mock)", variant: "info" });
   }
 
   return (
@@ -409,12 +444,15 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         activeProject,
         setActiveProjectId,
         createProject,
+        deleteProject,
         agents,
         toggleAgent,
         tasks,
         updateTaskStatus,
+        deleteTask,
         approvals,
         decideApproval,
+        deleteApproval,
         chatMessages,
         sendChatMessage,
         isOrchestrating,
@@ -428,9 +466,12 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         pushToast,
         dismissToast,
         mockUser,
-        signInMockUser,
-        signOutMockUser,
+        loginUser,
+        registerUser,
+        logoutUser,
+        deleteAccount,
         backendHealth,
+        refreshData,
       }}
     >
       <MotionConfig reducedMotion="user">{children}</MotionConfig>

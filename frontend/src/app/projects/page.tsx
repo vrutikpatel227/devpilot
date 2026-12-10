@@ -7,6 +7,7 @@ import {
   FolderPlus,
   HardDrive,
   Plus,
+  Trash2,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
@@ -22,7 +23,7 @@ import { Project } from "@/types/devpilot";
 import { formatRelativeTime } from "@/lib/utils";
 
 export default function ProjectsPage() {
-  const { projects, activeProject, setActiveProjectId, createProject } =
+  const { projects, activeProject, setActiveProjectId, createProject, deleteProject, pushToast } =
     useDevPilot();
   const [modalOpen, setModalOpen] = useState(false);
   const [listState, setListState] = useState<
@@ -147,22 +148,40 @@ export default function ProjectsPage() {
 
                 <div className="flex items-center justify-between border-t border-border-subtle pt-3 text-xs">
                   <span className="text-muted">
-                    Active {formatRelativeTime(project.lastActive)}
+                    Active {formatRelativeTime(project.lastActive || new Date().toISOString())}
                   </span>
-                  {isActive ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-success">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Active Workspace
-                    </span>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setActiveProjectId(project.id)}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        deleteProject(project.id).catch((err) =>
+                          pushToast({
+                            title: "Delete failed",
+                            description: err instanceof Error ? err.message : "Error",
+                            variant: "error",
+                          })
+                        )
+                      }
+                      title="Delete project from database"
+                      className="rounded-md p-1.5 text-muted hover:bg-error/10 hover:text-error cursor-pointer"
                     >
-                      Switch Project
-                    </Button>
-                  )}
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                    {isActive ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-success">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Active
+                      </span>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setActiveProjectId(project.id)}
+                      >
+                        Switch
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </Card>
             );

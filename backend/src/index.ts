@@ -32,6 +32,13 @@ app.use(
 );
 app.use(express.json({ limit: "2mb" }));
 
+function getAuthUser(req: express.Request) {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith("Bearer ")) return null;
+  const token = auth.slice("Bearer ".length).trim();
+  return authService.verifyToken(token);
+}
+
 // Health & System Readiness
 app.get("/api/health", async (_req, res) => {
   const db = await store.checkDatabaseHealth();
@@ -94,9 +101,45 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
+app.get("/api/auth/me", async (req, res) => {
+  const claims = getAuthUser(req);
+  if (!claims) {
+    res.status(401).json({ error: "Unauthorized. Please sign in." });
+    return;
+  }
+  const user = await store.findUserById(claims.sub);
+  if (!user) {
+    res.status(404).json({ error: "Account not found." });
+    return;
+  }
+  res.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      createdAt: user.createdAt,
+    },
+  });
+});
+
+app.delete("/api/auth/account", async (req, res) => {
+  const claims = getAuthUser(req);
+  if (!claims) {
+    res.status(401).json({ error: "Unauthorized. Please sign in." });
+    return;
+  }
+  const deleted = await authService.deleteAccount(claims.sub);
+  if (!deleted) {
+    res.status(404).json({ error: "Account not found." });
+    return;
+  }
+  res.json({ deleted: true, userId: claims.sub });
+});
+
 // Projects
-app.get("/api/projects", async (_req, res) => {
-  const projects = await store.listProjects();
+app.get("/api/projects", async (req, res) => {
+  const claims = getAuthUser(req);
+  const projects = await store.listProjects(claims?.sub);
   res.json({ projects });
 });
 
@@ -113,6 +156,11 @@ const CreateProjectSchema = z.object({
 });
 
 app.post("/api/projects", async (req, res) => {
+  const claims = getAuthUser(req);
+  if (!claims) {
+    res.status(401).json({ error: "Please sign in to create a project." });
+    return;
+  }
   const parsed = CreateProjectSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
@@ -121,7 +169,7 @@ app.post("/api/projects", async (req, res) => {
   const now = new Date().toISOString();
   const project: ProjectRecord = {
     id: `proj-${Date.now().toString(36)}`,
-    userId: "user-local",
+    userId: claims.sub,
     name: parsed.data.name,
     description: parsed.data.description,
     workspacePath:
@@ -141,6 +189,16 @@ app.post("/api/projects", async (req, res) => {
   };
   await store.saveProject(project);
   res.status(201).json({ project });
+});
+
+app.delete("/api/projects/:id", async (req, res) => {
+  const claims = getAuthUser(req);
+  const deleted = await store.deleteProject(req.params.id, claims?.sub);
+  if (!deleted) {
+    res.status(404).json({ error: "Project not found." });
+    return;
+  }
+  res.json({ deleted: true, id: req.params.id });
 });
 
 // Agents
@@ -168,13 +226,25 @@ app.patch("/api/agents/:id", async (req, res) => {
 
 // Tasks & Orchestrator Plan
 app.get("/api/tasks", async (req, res) => {
+  const claims = getAuthUser(req);
   const projectId =
     typeof req.query.projectId === "string" ? req.query.projectId : undefined;
-  const tasks = await store.listTasks(projectId);
+  const tasks = await store.listTasks(projectId, claims?.sub);
   res.json({ tasks });
 });
 
+app.delete("/api/tasks/:id", async (req, res) => {
+  const claims = getAuthUser(req);
+  const deleted = await store.deleteTask(req.params.id, claims?.sub);
+  if (!deleted) {
+    res.status(404).json({ error: "Task not found." });
+    return;
+  }
+  res.json({ deleted: true, id: req.params.id });
+});
+
 app.post("/api/orchestrator/plan", async (req, res) => {
+  const claims = getAuthUser(req);
   const parsed = z
     .object({
       projectId: z.string().default("proj-default"),
@@ -186,7 +256,7 @@ app.post("/api/orchestrator/plan", async (req, res) => {
     return;
   }
   const plan = await orchestrator.createPlan({
-    userId: "user-local",
+    userId: claims?.sub ?? "user-local",
     projectId: parsed.data.projectId,
     request: parsed.data.request,
   });
@@ -195,10 +265,21 @@ app.post("/api/orchestrator/plan", async (req, res) => {
 
 // SafeGuard Approvals
 app.get("/api/approvals", async (req, res) => {
+  const claims = getAuthUser(req);
   const projectId =
     typeof req.query.projectId === "string" ? req.query.projectId : undefined;
-  const approvals = await store.listApprovals(projectId);
+  const approvals = await store.listApprovals(projectId, claims?.sub);
   res.json({ approvals });
+});
+
+app.delete("/api/approvals/:id", async (req, res) => {
+  const claims = getAuthUser(req);
+  const deleted = await store.deleteApproval(req.params.id, claims?.sub);
+  if (!deleted) {
+    res.status(404).json({ error: "Approval not found." });
+    return;
+  }
+  res.json({ deleted: true, id: req.params.id });
 });
 
 app.post("/api/approvals/:id/decide", async (req, res) => {
@@ -275,12 +356,14 @@ app.get("/api/github/repos", async (_req, res) => {
 });
 
 // MCP Connection Keys (for ChatGPT / Claude / Cursor)
-app.get("/api/mcp-keys", async (_req, res) => {
-  const keys = await authService.listMcpKeys();
+app.get("/api/mcp-keys", async (req, res) => {
+  const claims = getAuthUser(req);
+  const keys = await authService.listMcpKeys(claims?.sub);
   res.json({ keys });
 });
 
 app.post("/api/mcp-keys", async (req, res) => {
+  const claims = getAuthUser(req);
   const parsed = z
     .object({ label: z.string().min(1).max(60).default("ChatGPT Connector") })
     .safeParse(req.body ?? {});
@@ -288,9 +371,10 @@ app.post("/api/mcp-keys", async (req, res) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const created = await authService.generateMcpKey("user-local", parsed.data.label);
+  const userId = claims?.sub ?? "user-local";
+  const created = await authService.generateMcpKey(userId, parsed.data.label);
   await runLog.record({
-    userId: "user-local",
+    userId,
     projectId: "proj-default",
     projectName: "DevPilot System",
     agentName: "SafeGuard Agent",
@@ -305,6 +389,16 @@ app.post("/api/mcp-keys", async (req, res) => {
 });
 
 app.delete("/api/mcp-keys/:id", async (req, res) => {
+  const claims = getAuthUser(req);
+  if (req.query.permanent === "true") {
+    const deleted = await store.deleteMcpKey(req.params.id, claims?.sub);
+    if (!deleted) {
+      res.status(404).json({ error: "MCP key not found." });
+      return;
+    }
+    res.json({ deleted: true, id: req.params.id });
+    return;
+  }
   const revoked = await authService.revokeMcpKey(req.params.id);
   if (!revoked) {
     res.status(404).json({ error: "MCP key not found." });

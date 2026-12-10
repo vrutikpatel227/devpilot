@@ -28,6 +28,34 @@ describe("DevPilot Backend Integration & MCP Auth", () => {
       .post("/api/auth/login")
       .send({ email, password: "wrong-password" });
     expect(badLogin.status).toBe(401);
+
+    const me = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${reg.body.token}`);
+    expect(me.status).toBe(200);
+    expect(me.body.user.email).toBe(email);
+
+    const proj = await request(app)
+      .post("/api/projects")
+      .set("Authorization", `Bearer ${reg.body.token}`)
+      .send({ name: "Test Delete Proj" });
+    expect(proj.status).toBe(201);
+
+    const delProj = await request(app)
+      .delete(`/api/projects/${proj.body.project.id}`)
+      .set("Authorization", `Bearer ${reg.body.token}`);
+    expect(delProj.status).toBe(200);
+
+    const delAcc = await request(app)
+      .delete("/api/auth/account")
+      .set("Authorization", `Bearer ${reg.body.token}`);
+    expect(delAcc.status).toBe(200);
+    expect(delAcc.body.deleted).toBe(true);
+
+    const afterDel = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${reg.body.token}`);
+    expect(afterDel.status).toBe(404);
   });
 
   it("enforces generated MCP Bearer keys on /mcp and supports revocation", async () => {

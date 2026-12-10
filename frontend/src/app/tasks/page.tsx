@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { RotateCcw, XCircle } from "lucide-react";
+import { RotateCcw, Trash2, XCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import {
   Badge,
@@ -28,7 +28,7 @@ const STATUS_FILTERS: ("All" | TaskStatus)[] = [
 ];
 
 export default function TasksPage() {
-  const { tasks, activeProject, updateTaskStatus } = useDevPilot();
+  const { tasks, activeProject, updateTaskStatus, deleteTask } = useDevPilot();
   const [filter, setFilter] = useState<"All" | TaskStatus>("All");
   const [selectedTask, setSelectedTask] = useState<DevTask | null>(null);
 
@@ -202,9 +202,17 @@ export default function TasksPage() {
                     }
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    Retry (Mock)
+                    Retry
                   </Button>
                 )}
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => deleteTask(activeSelection.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </Button>
               </div>
             </>
           ) : (

@@ -533,13 +533,18 @@ app.delete("/api/config/database", async (_req, res) => {
   res.json(health);
 });
 
-// Streamable HTTP MCP Endpoint (Protected by DevPilot MCP Key)
-app.post("/mcp", async (req, res) => {
-  const authorized = await authService.verifyMcpBearer(req.headers.authorization);
+async function handleMcpRequest(req: express.Request, res: express.Response) {
+  const pathKey =
+    typeof req.params.mcpKey === "string" ? req.params.mcpKey : undefined;
+  const authHeader = pathKey
+    ? `Bearer ${pathKey}`
+    : req.headers.authorization;
+
+  const authorized = await authService.verifyMcpBearer(authHeader);
   if (!authorized) {
     res.status(401).json({
       error:
-        "Unauthorized: Missing or invalid DevPilot MCP key. Generate a key in DevPilot Settings -> MCP Connection Keys and pass Authorization: Bearer <key>.",
+        "Unauthorized: Missing or invalid DevPilot MCP key. Generate a key in DevPilot Connect/Settings and pass Authorization: Bearer <key> or /mcp/<key>.",
     });
     return;
   }
@@ -568,7 +573,11 @@ app.post("/mcp", async (req, res) => {
       });
     }
   }
-});
+}
+
+// Streamable HTTP MCP Endpoint (Protected by DevPilot MCP Key via Header or /mcp/:mcpKey)
+app.post("/mcp", handleMcpRequest);
+app.post("/mcp/:mcpKey", handleMcpRequest);
 
 if (require.main === module) {
   store

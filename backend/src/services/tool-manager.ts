@@ -157,6 +157,7 @@ export class ToolExecutionManager {
         requiresApproval: true,
         approvalId: newApproval.id,
         error: policy.reason,
+        nextStep: `Ask the user to confirm approval in chat (or in Dashboard /approvals). Once confirmed, call devpilot_approve_action with approvalId "${newApproval.id}", then re-run this tool with approvalId "${newApproval.id}".`,
       };
     }
 

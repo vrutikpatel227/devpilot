@@ -203,7 +203,7 @@ export function createDevPilotMcpServer(deps: {
 
   register(
     "devpilot_approve_action",
-    "Approve a pending SafeGuard operation.",
+    "Approve a pending SafeGuard operation directly from ChatGPT/MCP after user confirmation.",
     { approvalId: z.string().min(1) },
     async (args) => {
       const approvalId = String(args.approvalId ?? "");
@@ -215,13 +215,29 @@ export function createDevPilotMcpServer(deps: {
         decidedAt: new Date().toISOString(),
       };
       await deps.store.saveApproval(updated);
-      return textResult(updated);
+      await deps.runLog.record({
+        userId: apr.userId,
+        projectId: apr.projectId,
+        projectName: apr.projectName,
+        taskId: apr.taskId,
+        agentName: "SafeGuard Agent",
+        toolName: "devpilot_approve_action",
+        actionSummary: `Approved via MCP: ${apr.title}`,
+        inputSummary: `approvalId=${apr.id}`,
+        resultSummary: "Approval granted by user in MCP client",
+        approvedByUser: true,
+        status: "Success",
+      });
+      return textResult({
+        ...updated,
+        nextStep: `Approval ${updated.id} granted. You can now re-run the gated tool passing approvalId "${updated.id}".`,
+      });
     }
   );
 
   register(
     "devpilot_reject_action",
-    "Reject a pending SafeGuard operation.",
+    "Reject a pending SafeGuard operation directly from ChatGPT/MCP.",
     { approvalId: z.string().min(1) },
     async (args) => {
       const approvalId = String(args.approvalId ?? "");
@@ -233,6 +249,19 @@ export function createDevPilotMcpServer(deps: {
         decidedAt: new Date().toISOString(),
       };
       await deps.store.saveApproval(updated);
+      await deps.runLog.record({
+        userId: apr.userId,
+        projectId: apr.projectId,
+        projectName: apr.projectName,
+        taskId: apr.taskId,
+        agentName: "SafeGuard Agent",
+        toolName: "devpilot_reject_action",
+        actionSummary: `Rejected via MCP: ${apr.title}`,
+        inputSummary: `approvalId=${apr.id}`,
+        resultSummary: "Operation rejected by user in MCP client",
+        approvedByUser: false,
+        status: "Blocked",
+      });
       return textResult(updated);
     }
   );

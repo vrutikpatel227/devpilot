@@ -22,7 +22,7 @@ export class ToolExecutionManager {
     targetPath?: string;
     command?: string;
     approvalId?: string;
-  }): Promise<{ ok: boolean; requiresApproval?: boolean; approvalId?: string; result?: unknown; error?: string }> {
+  }): Promise<{ ok: boolean; requiresApproval?: boolean; approvalId?: string; result?: unknown; error?: string; nextStep?: string }> {
     let resolvedProjectId = params.projectId;
     let project = await this.store.getProject(resolvedProjectId);
     if (!project) {

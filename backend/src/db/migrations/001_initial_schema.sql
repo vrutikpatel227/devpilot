@@ -172,6 +172,7 @@ ALTER TABLE project_memory ENABLE ROW LEVEL SECURITY;
 -- Idempotent column upgrades for existing tables
 ALTER TABLE users ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT 'Developer';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text NOT NULL DEFAULT '';
+DELETE FROM users WHERE password_hash = '';
 
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS branch text NOT NULL DEFAULT 'devpilot/init';

@@ -18,7 +18,9 @@ export function createDevPilotMcpServer(deps: {
   toolManager: ToolExecutionManager;
   github: GitHubService;
   runLog: RunLogService;
+  mcpUserId?: string;
 }) {
+  const userId = deps.mcpUserId || "user-local";
   const server = new McpServer({
     name: "devpilot-mcp-server",
     version: "0.1.0",
@@ -47,7 +49,7 @@ export function createDevPilotMcpServer(deps: {
     },
     async (args) => {
       const plan = await deps.orchestrator.createPlan({
-        userId: "user-local",
+        userId,
         projectId: String(args.projectId ?? "proj-default"),
         request: String(args.request ?? ""),
       });
@@ -126,7 +128,7 @@ export function createDevPilotMcpServer(deps: {
     async (args) => {
       const filePath = String(args.filePath ?? "");
       const res = await deps.toolManager.executeDevBridgeTool({
-        userId: "user-local",
+        userId,
         projectId: String(args.projectId ?? "proj-default"),
         agentName: "File and Workspace Agent",
         toolName: "read_file",
@@ -150,7 +152,7 @@ export function createDevPilotMcpServer(deps: {
     async (args) => {
       const filePath = String(args.filePath ?? "");
       const res = await deps.toolManager.executeDevBridgeTool({
-        userId: "user-local",
+        userId,
         projectId: String(args.projectId ?? "proj-default"),
         agentName: "File and Workspace Agent",
         toolName: "write_file",
@@ -174,7 +176,7 @@ export function createDevPilotMcpServer(deps: {
     async (args) => {
       const command = String(args.command ?? "");
       const res = await deps.toolManager.executeDevBridgeTool({
-        userId: "user-local",
+        userId,
         projectId: String(args.projectId ?? "proj-default"),
         agentName: "Terminal and Command Agent",
         toolName: "run_command",

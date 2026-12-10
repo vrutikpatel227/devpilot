@@ -540,8 +540,8 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
     ? `Bearer ${pathKey}`
     : req.headers.authorization;
 
-  const authorized = await authService.verifyMcpBearer(authHeader);
-  if (!authorized) {
+  const authCheck = await authService.verifyMcpBearer(authHeader);
+  if (!authCheck.authorized) {
     res.status(401).json({
       error:
         "Unauthorized: Missing or invalid DevPilot MCP key. Generate a key in DevPilot Connect/Settings and pass Authorization: Bearer <key> or /mcp/<key>.",
@@ -556,6 +556,7 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
       toolManager,
       github,
       runLog,
+      mcpUserId: authCheck.userId ?? undefined,
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

@@ -108,7 +108,37 @@ export class DevPilotOrchestrator {
     projectId: string;
     request: string;
   }) {
-    const project = await this.store.getProject(params.projectId);
+    let targetProjectId = params.projectId;
+    let project = await this.store.getProject(targetProjectId);
+
+    if (!project) {
+      const userProjects = await this.store.listProjects(params.userId);
+      if (userProjects.length > 0) {
+        project = userProjects[0];
+        targetProjectId = project.id;
+      } else {
+        const now = new Date().toISOString();
+        project = {
+          id: `proj-${Date.now().toString(36)}`,
+          userId: params.userId,
+          name: "Default Workspace",
+          description: "Auto-initialized DevPilot workspace.",
+          workspacePath: "C:\\devpilot-workspace",
+          repositoryUrl: "",
+          branch: "devpilot/init",
+          framework: "TypeScript",
+          databaseProvider: "Neon PostgreSQL",
+          status: "Idle",
+          healthScore: 100,
+          techStack: ["TypeScript"],
+          createdAt: now,
+          updatedAt: now,
+        };
+        await this.store.saveProject(project);
+        targetProjectId = project.id;
+      }
+    }
+
     const selected = this.selectSpecialistsForRequest(params.request);
 
     const llmOutcome = await this.llm.complete(
@@ -123,7 +153,7 @@ export class DevPilotOrchestrator {
       const s = selected[i];
       const task: TaskRecord = {
         id: `TSK-${Date.now().toString(36).toUpperCase()}-${i + 1}`,
-        projectId: params.projectId,
+        projectId: targetProjectId,
         userId: params.userId,
         parentTaskId: prevId,
         title: s.title,
@@ -148,8 +178,8 @@ export class DevPilotOrchestrator {
 
     await this.runLog.record({
       userId: params.userId,
-      projectId: params.projectId,
-      projectName: project?.name ?? params.projectId,
+      projectId: targetProjectId,
+      projectName: project?.name ?? targetProjectId,
       agentName: "DevPilot Orchestrator",
       toolName: "devpilot_create_plan",
       actionSummary: `Planned ${createdTasks.length} task(s) for user request`,
@@ -160,7 +190,7 @@ export class DevPilotOrchestrator {
     });
 
     return {
-      projectId: params.projectId,
+      projectId: targetProjectId,
       usedExternalLLM: llmOutcome.usedExternalModel,
       llmNote: llmOutcome.usedExternalModel
         ? llmOutcome.text

@@ -162,17 +162,22 @@ export class AuthService {
     return this.store.deleteUser(userId);
   }
 
-  async verifyMcpBearer(authHeader?: string): Promise<boolean> {
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return false;
+  async verifyMcpBearer(
+    authHeader?: string
+  ): Promise<{ authorized: boolean; userId: string | null }> {
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return { authorized: false, userId: null };
+    }
     const token = authHeader.slice("Bearer ".length).trim();
-    if (!token) return false;
+    if (!token) return { authorized: false, userId: null };
 
     if (env.DEVPILOT_MCP_API_KEY && token === env.DEVPILOT_MCP_API_KEY) {
-      return true;
+      return { authorized: true, userId: null };
     }
 
     const hash = this.hashMcpKey(token);
     const found = await this.store.findActiveMcpKeyByHash(hash);
-    return Boolean(found);
+    if (!found) return { authorized: false, userId: null };
+    return { authorized: true, userId: found.userId };
   }
 }

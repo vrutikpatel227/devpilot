@@ -1,0 +1,465 @@
+import express from "express";
+import cors from "cors";
+import { z } from "zod";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { env } from "./config/env";
+import { DataStore } from "./db/store";
+import { RunLogService } from "./services/runlog";
+import { AuthService } from "./services/auth-service";
+import { DevBridgeClient } from "./services/devbridge-client";
+import { GitHubService } from "./services/github-service";
+import { LLMAdapter } from "./services/llm-adapter";
+import { ToolExecutionManager } from "./services/tool-manager";
+import { DevPilotOrchestrator } from "./agents/orchestrator";
+import { createDevPilotMcpServer } from "./mcp/server";
+import { ProjectRecord } from "./types/domain";
+
+const store = new DataStore();
+const runLog = new RunLogService(store);
+const authService = new AuthService(store);
+const devBridge = new DevBridgeClient();
+const github = new GitHubService();
+const llm = new LLMAdapter();
+const toolManager = new ToolExecutionManager(store, devBridge, runLog);
+const orchestrator = new DevPilotOrchestrator(store, llm, runLog);
+
+const app = express();
+app.use(
+  cors({
+    origin: env.CORS_ORIGIN,
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: "2mb" }));
+
+// Health & System Readiness
+app.get("/api/health", async (_req, res) => {
+  const db = await store.checkDatabaseHealth();
+  res.json({
+    ok: true,
+    service: "devpilot-backend",
+    database: db,
+    devBridge: devBridge.getStatus(),
+    llm: llm.getStatus(),
+    githubConfigured: github.isConfigured(),
+    workspaceRoot: env.DEVPILOT_WORKSPACE_ROOT,
+  });
+});
+
+// Auth Endpoints
+const RegisterSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(6),
+  name: z.string().min(1),
+});
+
+app.post("/api/auth/register", async (req, res) => {
+  const parsed = RegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const out = await authService.register(
+      parsed.data.email,
+      parsed.data.password,
+      parsed.data.name
+    );
+    res.status(201).json(out);
+  } catch (err) {
+    res.status(409).json({
+      error: err instanceof Error ? err.message : "Registration failed.",
+    });
+  }
+});
+
+const LoginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  const parsed = LoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const out = await authService.login(parsed.data.email, parsed.data.password);
+    res.json(out);
+  } catch (err) {
+    res.status(401).json({
+      error: err instanceof Error ? err.message : "Authentication failed.",
+    });
+  }
+});
+
+// Projects
+app.get("/api/projects", async (_req, res) => {
+  const projects = await store.listProjects();
+  res.json({ projects });
+});
+
+const CreateProjectSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().optional().default(""),
+  workspacePath: z.string().optional(),
+  repositoryUrl: z.string().optional().default(""),
+  framework: z.string().optional().default("Next.js + TypeScript"),
+  databaseProvider: z
+    .enum(["Supabase PostgreSQL", "Neon PostgreSQL", "SQLite"])
+    .optional()
+    .default("Supabase PostgreSQL"),
+});
+
+app.post("/api/projects", async (req, res) => {
+  const parsed = CreateProjectSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const now = new Date().toISOString();
+  const project: ProjectRecord = {
+    id: `proj-${Date.now().toString(36)}`,
+    userId: "user-local",
+    name: parsed.data.name,
+    description: parsed.data.description,
+    workspacePath:
+      parsed.data.workspacePath ||
+      `${env.DEVPILOT_WORKSPACE_ROOT}\\${parsed.data.name
+        .toLowerCase()
+        .replace(/\s+/g, "-")}`,
+    repositoryUrl: parsed.data.repositoryUrl,
+    branch: "devpilot/init",
+    framework: parsed.data.framework,
+    databaseProvider: parsed.data.databaseProvider,
+    status: "Idle",
+    healthScore: 100,
+    techStack: [parsed.data.framework],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await store.saveProject(project);
+  res.status(201).json({ project });
+});
+
+// Agents
+app.get("/api/agents", async (_req, res) => {
+  const agents = await store.listAgents();
+  res.json({ agents });
+});
+
+app.patch("/api/agents/:id", async (req, res) => {
+  const parsed = z.object({ enabled: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const updated = await store.updateAgent(req.params.id, {
+    enabled: parsed.data.enabled,
+    status: parsed.data.enabled ? "Idle" : "Disabled",
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  res.json({ agent: updated });
+});
+
+// Tasks & Orchestrator Plan
+app.get("/api/tasks", async (req, res) => {
+  const projectId =
+    typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+  const tasks = await store.listTasks(projectId);
+  res.json({ tasks });
+});
+
+app.post("/api/orchestrator/plan", async (req, res) => {
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      request: z.string().min(2),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const plan = await orchestrator.createPlan({
+    userId: "user-local",
+    projectId: parsed.data.projectId,
+    request: parsed.data.request,
+  });
+  res.status(201).json(plan);
+});
+
+// SafeGuard Approvals
+app.get("/api/approvals", async (req, res) => {
+  const projectId =
+    typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+  const approvals = await store.listApprovals(projectId);
+  res.json({ approvals });
+});
+
+app.post("/api/approvals/:id/decide", async (req, res) => {
+  const parsed = z
+    .object({ decision: z.enum(["Approved", "Rejected"]) })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const existing = await store.getApproval(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: "Approval not found" });
+    return;
+  }
+  const updated = {
+    ...existing,
+    status: parsed.data.decision,
+    decidedAt: new Date().toISOString(),
+  };
+  await store.saveApproval(updated);
+  await runLog.record({
+    userId: existing.userId,
+    projectId: existing.projectId,
+    projectName: existing.projectName,
+    taskId: existing.taskId,
+    agentName: "SafeGuard Agent",
+    toolName:
+      parsed.data.decision === "Approved"
+        ? "devpilot_approve_action"
+        : "devpilot_reject_action",
+    actionSummary: `${parsed.data.decision}: ${existing.title}`,
+    inputSummary: `approvalId=${existing.id}`,
+    resultSummary: `Decision recorded by user`,
+    approvedByUser: parsed.data.decision === "Approved",
+    status: parsed.data.decision === "Approved" ? "Success" : "Blocked",
+  });
+  res.json({ approval: updated });
+});
+
+// Audit Log & DevBridge
+app.get("/api/audit-logs", async (req, res) => {
+  const projectId =
+    typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+  const logs = await runLog.list(projectId);
+  res.json({ logs });
+});
+
+app.get("/api/devbridge/status", async (_req, res) => {
+  res.json(devBridge.getStatus());
+});
+
+app.post("/api/devbridge/connect", async (_req, res) => {
+  const status = await devBridge.connect();
+  res.json(status);
+});
+
+// GitHub Read-Only Overview
+app.get("/api/github/repos", async (_req, res) => {
+  if (!github.isConfigured()) {
+    res.status(503).json({
+      error: "GITHUB_TOKEN is not configured in backend .env.",
+    });
+    return;
+  }
+  try {
+    const repos = await github.listRepositories();
+    res.json({ repos });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : "GitHub request failed.",
+    });
+  }
+});
+
+// MCP Connection Keys (for ChatGPT / Claude / Cursor)
+app.get("/api/mcp-keys", async (_req, res) => {
+  const keys = await authService.listMcpKeys();
+  res.json({ keys });
+});
+
+app.post("/api/mcp-keys", async (req, res) => {
+  const parsed = z
+    .object({ label: z.string().min(1).max(60).default("ChatGPT Connector") })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const created = await authService.generateMcpKey("user-local", parsed.data.label);
+  await runLog.record({
+    userId: "user-local",
+    projectId: "proj-default",
+    projectName: "DevPilot System",
+    agentName: "SafeGuard Agent",
+    toolName: "devpilot_generate_mcp_key",
+    actionSummary: `Generated MCP connection key "${created.key.label}"`,
+    inputSummary: `prefix=${created.key.prefix}`,
+    resultSummary: "Key hash stored in mcp_keys",
+    approvedByUser: true,
+    status: "Success",
+  });
+  res.status(201).json(created);
+});
+
+app.delete("/api/mcp-keys/:id", async (req, res) => {
+  const revoked = await authService.revokeMcpKey(req.params.id);
+  if (!revoked) {
+    res.status(404).json({ error: "MCP key not found." });
+    return;
+  }
+  res.json({ key: revoked });
+});
+
+// Optional Dashboard LLM Configuration (.env remains optional)
+app.get("/api/config/llm", (_req, res) => {
+  res.json(llm.getStatus());
+});
+
+app.post("/api/config/llm", async (req, res) => {
+  const parsed = z
+    .object({
+      provider: z.enum(["openai", "anthropic", "gemini"]),
+      model: z.string().min(1),
+      apiKey: z.string().min(6),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  llm.setRuntimeConfig(parsed.data);
+  await runLog.record({
+    userId: "user-local",
+    projectId: "proj-default",
+    projectName: "DevPilot System",
+    agentName: "SafeGuard Agent",
+    toolName: "devpilot_configure_llm",
+    actionSummary: `Configured ${parsed.data.provider} (${parsed.data.model}) from dashboard`,
+    inputSummary: `provider=${parsed.data.provider}, apiKey=[REDACTED]`,
+    resultSummary: "Runtime AI adapter active",
+    approvedByUser: true,
+    status: "Success",
+  });
+  res.json(llm.getStatus());
+});
+
+app.delete("/api/config/llm", (_req, res) => {
+  llm.clearRuntimeConfig();
+  res.json(llm.getStatus());
+});
+
+// Optional Dashboard Neon PostgreSQL Configuration (.env remains optional)
+app.get("/api/config/database", async (_req, res) => {
+  const health = await store.checkDatabaseHealth();
+  res.json(health);
+});
+
+app.post("/api/config/database", async (req, res) => {
+  const parsed = z
+    .object({
+      connectionString: z.string().min(10),
+      provider: z.enum(["neon", "supabase"]).default("neon"),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const health = await store.setRuntimeDatabase(
+      parsed.data.connectionString,
+      parsed.data.provider
+    );
+    await runLog.record({
+      userId: "user-local",
+      projectId: "proj-default",
+      projectName: "DevPilot System",
+      agentName: "Database Agent",
+      toolName: "devpilot_connect_database",
+      actionSummary: `Connected ${parsed.data.provider} PostgreSQL from dashboard`,
+      inputSummary: "connectionString=[REDACTED]",
+      resultSummary: health.detail,
+      approvedByUser: true,
+      status: "Success",
+    });
+    res.json(health);
+  } catch (err) {
+    res.status(400).json({
+      error:
+        err instanceof Error
+          ? `Neon connection failed: ${err.message}`
+          : "Database connection failed.",
+    });
+  }
+});
+
+app.post("/api/config/database/migrate", async (_req, res) => {
+  try {
+    const out = await store.runInitialMigration();
+    if (!out.applied) {
+      res.status(400).json(out);
+      return;
+    }
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({
+      applied: false,
+      detail: err instanceof Error ? err.message : "Migration failed.",
+    });
+  }
+});
+
+app.delete("/api/config/database", async (_req, res) => {
+  const health = await store.clearRuntimeDatabase();
+  res.json(health);
+});
+
+// Streamable HTTP MCP Endpoint (Protected by DevPilot MCP Key)
+app.post("/mcp", async (req, res) => {
+  const authorized = await authService.verifyMcpBearer(req.headers.authorization);
+  if (!authorized) {
+    res.status(401).json({
+      error:
+        "Unauthorized: Missing or invalid DevPilot MCP key. Generate a key in DevPilot Settings -> MCP Connection Keys and pass Authorization: Bearer <key>.",
+    });
+    return;
+  }
+
+  try {
+    const server = createDevPilotMcpServer({
+      store,
+      orchestrator,
+      toolManager,
+      github,
+      runLog,
+    });
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+    res.on("close", () => {
+      transport.close().catch(() => {});
+      server.close().catch(() => {});
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "MCP transport error",
+      });
+    }
+  }
+});
+
+if (require.main === module) {
+  app.listen(env.PORT, () => {
+    console.log(
+      `DevPilot backend listening on http://localhost:${env.PORT} (DB mode: ${store.mode})`
+    );
+  });
+}
+
+export { app, store, orchestrator, toolManager, runLog, authService, devBridge };

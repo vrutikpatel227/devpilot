@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: devpilot-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile && pnpm run build
+    startCommand: pnpm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4100
+      - key: DATABASE_PROVIDER
+        value: neon
+      - key: DATABASE_URL
+        sync: false
+      - key: DEVPILOT_JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: AI_PROVIDER
+        value: openai
+      - key: AI_MODEL
+        value: gpt-4o
+      - key: AI_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: DEVBRIDGE_MCP_URL
+        sync: false
+
+  - type: web
+    name: devpilot-frontend
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile && pnpm run build
+    startCommand: pnpm run start -- -p $PORT
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_URL
+        sync: false

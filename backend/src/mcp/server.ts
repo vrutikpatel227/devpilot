@@ -1,0 +1,265 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { DataStore } from "../db/store";
+import { DevPilotOrchestrator } from "../agents/orchestrator";
+import { ToolExecutionManager } from "../services/tool-manager";
+import { GitHubService } from "../services/github-service";
+import { RunLogService } from "../services/runlog";
+
+function textResult(data: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+  };
+}
+
+export function createDevPilotMcpServer(deps: {
+  store: DataStore;
+  orchestrator: DevPilotOrchestrator;
+  toolManager: ToolExecutionManager;
+  github: GitHubService;
+  runLog: RunLogService;
+}) {
+  const server = new McpServer({
+    name: "devpilot-mcp-server",
+    version: "0.1.0",
+  });
+
+  const register = (
+    name: string,
+    description: string,
+    schema: Record<string, z.ZodTypeAny>,
+    handler: (args: Record<string, unknown>) => Promise<ReturnType<typeof textResult>>
+  ) => {
+    (server.tool as unknown as (...args: unknown[]) => void)(
+      name,
+      description,
+      schema,
+      handler
+    );
+  };
+
+  register(
+    "devpilot_create_plan",
+    "Analyze a software development request and create a specialist agent task plan.",
+    {
+      projectId: z.string().default("proj-default"),
+      request: z.string().min(3),
+    },
+    async (args) => {
+      const plan = await deps.orchestrator.createPlan({
+        userId: "user-local",
+        projectId: String(args.projectId ?? "proj-default"),
+        request: String(args.request ?? ""),
+      });
+      return textResult(plan);
+    }
+  );
+
+  register(
+    "devpilot_list_agents",
+    "List all registered DevPilot specialist agents and their current status.",
+    {},
+    async () => {
+      const agents = await deps.store.listAgents();
+      return textResult({ count: agents.length, agents });
+    }
+  );
+
+  register(
+    "devpilot_get_task_status",
+    "Retrieve status and output for a specific task or list all tasks for a project.",
+    {
+      taskId: z.string().optional(),
+      projectId: z.string().optional(),
+    },
+    async (args) => {
+      const taskId = typeof args.taskId === "string" ? args.taskId : undefined;
+      const projectId = typeof args.projectId === "string" ? args.projectId : undefined;
+      if (taskId) {
+        const task = await deps.store.getTask(taskId);
+        return textResult(task ?? { error: `Task ${taskId} not found.` });
+      }
+      const tasks = await deps.store.listTasks(projectId);
+      return textResult({ count: tasks.length, tasks });
+    }
+  );
+
+  register(
+    "devpilot_project_summary",
+    "Get project metadata, workspace path, and database/DevBridge readiness.",
+    {
+      projectId: z.string().default("proj-default"),
+    },
+    async (args) => {
+      const projectId = String(args.projectId ?? "proj-default");
+      const project = await deps.store.getProject(projectId);
+      if (!project) return textResult({ error: `Project ${projectId} not found.` });
+      const tasks = await deps.store.listTasks(projectId);
+      return textResult({ project, taskCount: tasks.length });
+    }
+  );
+
+  register(
+    "devpilot_explain_error",
+    "Explain a technical error starting with WHY it occurred, in English or Hinglish.",
+    {
+      errorMessage: z.string().min(2),
+      language: z.enum(["en", "hinglish"]).default("en"),
+    },
+    async (args) => {
+      return textResult(
+        deps.orchestrator.explainError({
+          errorMessage: String(args.errorMessage ?? ""),
+          language: args.language === "hinglish" ? "hinglish" : "en",
+        })
+      );
+    }
+  );
+
+  register(
+    "devpilot_read_file",
+    "Read a file inside the authorized workspace via DevBridge MCP (SafeGuard-checked).",
+    {
+      projectId: z.string().default("proj-default"),
+      filePath: z.string().min(1),
+    },
+    async (args) => {
+      const filePath = String(args.filePath ?? "");
+      const res = await deps.toolManager.executeDevBridgeTool({
+        userId: "user-local",
+        projectId: String(args.projectId ?? "proj-default"),
+        agentName: "File and Workspace Agent",
+        toolName: "read_file",
+        category: "read_file",
+        args: { path: filePath },
+        targetPath: filePath,
+      });
+      return textResult(res);
+    }
+  );
+
+  register(
+    "devpilot_create_file",
+    "Create or overwrite a file via DevBridge MCP. Requires explicit SafeGuard approval.",
+    {
+      projectId: z.string().default("proj-default"),
+      filePath: z.string().min(1),
+      content: z.string(),
+      approvalId: z.string().optional(),
+    },
+    async (args) => {
+      const filePath = String(args.filePath ?? "");
+      const res = await deps.toolManager.executeDevBridgeTool({
+        userId: "user-local",
+        projectId: String(args.projectId ?? "proj-default"),
+        agentName: "File and Workspace Agent",
+        toolName: "write_file",
+        category: "write_file",
+        args: { path: filePath, content: String(args.content ?? "") },
+        targetPath: filePath,
+        approvalId: typeof args.approvalId === "string" ? args.approvalId : undefined,
+      });
+      return textResult(res);
+    }
+  );
+
+  register(
+    "devpilot_run_command",
+    "Execute an approved command in the authorized workspace via DevBridge MCP.",
+    {
+      projectId: z.string().default("proj-default"),
+      command: z.string().min(1),
+      approvalId: z.string().optional(),
+    },
+    async (args) => {
+      const command = String(args.command ?? "");
+      const res = await deps.toolManager.executeDevBridgeTool({
+        userId: "user-local",
+        projectId: String(args.projectId ?? "proj-default"),
+        agentName: "Terminal and Command Agent",
+        toolName: "run_command",
+        category: "run_command",
+        args: { command },
+        command,
+        approvalId: typeof args.approvalId === "string" ? args.approvalId : undefined,
+      });
+      return textResult(res);
+    }
+  );
+
+  register(
+    "devpilot_get_pending_approvals",
+    "List SafeGuard approval requests waiting for user decision.",
+    { projectId: z.string().optional() },
+    async (args) => {
+      const projectId = typeof args.projectId === "string" ? args.projectId : undefined;
+      const all = await deps.store.listApprovals(projectId);
+      const pending = all.filter((a) => a.status === "Pending");
+      return textResult({ count: pending.length, approvals: pending });
+    }
+  );
+
+  register(
+    "devpilot_approve_action",
+    "Approve a pending SafeGuard operation.",
+    { approvalId: z.string().min(1) },
+    async (args) => {
+      const approvalId = String(args.approvalId ?? "");
+      const apr = await deps.store.getApproval(approvalId);
+      if (!apr) return textResult({ error: `Approval ${approvalId} not found.` });
+      const updated = {
+        ...apr,
+        status: "Approved" as const,
+        decidedAt: new Date().toISOString(),
+      };
+      await deps.store.saveApproval(updated);
+      return textResult(updated);
+    }
+  );
+
+  register(
+    "devpilot_reject_action",
+    "Reject a pending SafeGuard operation.",
+    { approvalId: z.string().min(1) },
+    async (args) => {
+      const approvalId = String(args.approvalId ?? "");
+      const apr = await deps.store.getApproval(approvalId);
+      if (!apr) return textResult({ error: `Approval ${approvalId} not found.` });
+      const updated = {
+        ...apr,
+        status: "Rejected" as const,
+        decidedAt: new Date().toISOString(),
+      };
+      await deps.store.saveApproval(updated);
+      return textResult(updated);
+    }
+  );
+
+  register(
+    "devpilot_get_audit_log",
+    "Retrieve secret-masked RunLog audit history.",
+    { projectId: z.string().optional() },
+    async (args) => {
+      const projectId = typeof args.projectId === "string" ? args.projectId : undefined;
+      const logs = await deps.runLog.list(projectId);
+      return textResult({ count: logs.length, logs });
+    }
+  );
+
+  register(
+    "devpilot_list_repositories",
+    "List GitHub repositories accessible via the configured GITHUB_TOKEN.",
+    {},
+    async () => {
+      if (!deps.github.isConfigured()) {
+        return textResult({
+          error: "GITHUB_TOKEN is not configured in backend .env.",
+        });
+      }
+      const repos = await deps.github.listRepositories();
+      return textResult({ count: repos.length, repos });
+    }
+  );
+
+  return server;
+}

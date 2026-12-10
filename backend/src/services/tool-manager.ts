@@ -1,0 +1,137 @@
+import { DataStore } from "../db/store";
+import { SafeGuard } from "../security/safeguard";
+import { ApprovalRecord, OperationCategory } from "../types/domain";
+import { DevBridgeClient } from "./devbridge-client";
+import { RunLogService } from "./runlog";
+
+export class ToolExecutionManager {
+  constructor(
+    private readonly store: DataStore,
+    private readonly devBridge: DevBridgeClient,
+    private readonly runLog: RunLogService
+  ) {}
+
+  async executeDevBridgeTool(params: {
+    userId: string;
+    projectId: string;
+    taskId?: string;
+    agentName: string;
+    toolName: string;
+    category: OperationCategory;
+    args: Record<string, unknown>;
+    targetPath?: string;
+    command?: string;
+    approvalId?: string;
+  }): Promise<{ ok: boolean; requiresApproval?: boolean; approvalId?: string; result?: unknown; error?: string }> {
+    const project = await this.store.getProject(params.projectId);
+    const workspaceRoot = project?.workspacePath;
+
+    let approval: ApprovalRecord | undefined;
+    if (params.approvalId) {
+      approval = await this.store.getApproval(params.approvalId);
+    }
+
+    const policy = SafeGuard.checkPolicy({
+      category: params.category,
+      targetPath: params.targetPath,
+      workspaceRoot,
+      command: params.command,
+      branch: project?.branch,
+      approval: approval ?? null,
+    });
+
+    if (policy.blocked) {
+      await this.runLog.record({
+        userId: params.userId,
+        projectId: params.projectId,
+        projectName: project?.name ?? params.projectId,
+        taskId: params.taskId,
+        agentName: params.agentName,
+        toolName: params.toolName,
+        actionSummary: `Blocked: ${policy.reason}`,
+        inputSummary: JSON.stringify(params.args),
+        resultSummary: policy.reason,
+        approvedByUser: false,
+        status: "Blocked",
+      });
+      return { ok: false, error: policy.reason };
+    }
+
+    if (policy.requiresApproval) {
+      const newApproval: ApprovalRecord = {
+        id: `APR-${Date.now().toString(36).toUpperCase()}`,
+        taskId: params.taskId ?? "TSK-DIRECT",
+        projectId: params.projectId,
+        projectName: project?.name ?? params.projectId,
+        userId: params.userId,
+        actionType:
+          params.category === "run_command"
+            ? "Terminal Command"
+            : params.category === "install_dependencies"
+            ? "Dependency Install"
+            : params.category === "database_migration"
+            ? "Database Migration"
+            : params.category === "deploy_production"
+            ? "Production Deployment"
+            : "File Write",
+        title: `${params.toolName} requested by ${params.agentName}`,
+        whatWillHappen: `Execute ${params.toolName} on ${params.targetPath ?? params.command ?? params.projectId}`,
+        affectedResources: [
+          params.targetPath ?? params.command ?? project?.workspacePath ?? params.projectId,
+        ],
+        whyRequired: `Requested by ${params.agentName} to advance task ${params.taskId ?? "workflow"}.`,
+        potentialConsequences:
+          "Modifies workspace files or executes a command in the authorized workspace.",
+        commandOrDiffPreview: params.command ?? JSON.stringify(params.args, null, 2),
+        requestedByAgent: params.agentName,
+        status: "Pending",
+        requestedAt: new Date().toISOString(),
+      };
+      await this.store.saveApproval(newApproval);
+      await this.runLog.record({
+        userId: params.userId,
+        projectId: params.projectId,
+        projectName: project?.name ?? params.projectId,
+        taskId: params.taskId,
+        agentName: "SafeGuard Agent",
+        toolName: "devpilot_request_approval",
+        actionSummary: `Approval required for ${params.toolName}`,
+        inputSummary: JSON.stringify(params.args),
+        resultSummary: `Created ${newApproval.id}`,
+        approvedByUser: null,
+        status: "Pending",
+      });
+
+      return {
+        ok: false,
+        requiresApproval: true,
+        approvalId: newApproval.id,
+        error: policy.reason,
+      };
+    }
+
+    const exec = await this.devBridge.callTool(params.toolName, params.args);
+
+    if (approval && approval.status === "Approved") {
+      await this.store.saveApproval({ ...approval, consumed: true });
+    }
+
+    await this.runLog.record({
+      userId: params.userId,
+      projectId: params.projectId,
+      projectName: project?.name ?? params.projectId,
+      taskId: params.taskId,
+      agentName: params.agentName,
+      toolName: params.toolName,
+      actionSummary: exec.ok
+        ? `Executed ${params.toolName} via DevBridge`
+        : `Failed ${params.toolName}`,
+      inputSummary: JSON.stringify(params.args),
+      resultSummary: exec.ok ? "Success" : exec.error ?? "Failed",
+      approvedByUser: approval ? true : null,
+      status: exec.ok ? "Success" : "Failed",
+    });
+
+    return exec;
+  }
+}

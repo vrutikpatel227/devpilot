@@ -23,7 +23,35 @@ export class ToolExecutionManager {
     command?: string;
     approvalId?: string;
   }): Promise<{ ok: boolean; requiresApproval?: boolean; approvalId?: string; result?: unknown; error?: string }> {
-    const project = await this.store.getProject(params.projectId);
+    let resolvedProjectId = params.projectId;
+    let project = await this.store.getProject(resolvedProjectId);
+    if (!project) {
+      const userProjects = await this.store.listProjects(params.userId);
+      if (userProjects.length > 0) {
+        project = userProjects[0];
+        resolvedProjectId = project.id;
+      } else {
+        const now = new Date().toISOString();
+        project = {
+          id: `proj-${Date.now().toString(36)}`,
+          userId: params.userId,
+          name: "Default Workspace",
+          description: "Auto-initialized DevPilot workspace.",
+          workspacePath: "C:\\devpilot-workspace",
+          repositoryUrl: "",
+          branch: "devpilot/init",
+          framework: "TypeScript",
+          databaseProvider: "Neon PostgreSQL",
+          status: "Idle",
+          healthScore: 100,
+          techStack: ["TypeScript"],
+          createdAt: now,
+          updatedAt: now,
+        };
+        await this.store.saveProject(project);
+        resolvedProjectId = project.id;
+      }
+    }
     const workspaceRoot = project?.workspacePath;
 
     let approval: ApprovalRecord | undefined;
@@ -58,11 +86,33 @@ export class ToolExecutionManager {
     }
 
     if (policy.requiresApproval) {
+      let resolvedTaskId = params.taskId;
+      const existingTask = resolvedTaskId
+        ? await this.store.getTask(resolvedTaskId)
+        : undefined;
+      if (!existingTask) {
+        resolvedTaskId = `TSK-${Date.now().toString(36).toUpperCase()}`;
+        await this.store.saveTask({
+          id: resolvedTaskId,
+          projectId: resolvedProjectId,
+          userId: params.userId,
+          title: `${params.toolName} (${params.agentName})`,
+          description: `Approval-gated operation: ${params.targetPath ?? params.command ?? params.toolName}`,
+          userRequest: `Execute ${params.toolName}`,
+          assignedAgent: params.agentName,
+          dependencies: [],
+          status: "Waiting for Approval",
+          approvalRequired: true,
+          priority: "High",
+          startTime: new Date().toISOString(),
+        });
+      }
+
       const newApproval: ApprovalRecord = {
         id: `APR-${Date.now().toString(36).toUpperCase()}`,
-        taskId: params.taskId ?? "TSK-DIRECT",
-        projectId: params.projectId,
-        projectName: project?.name ?? params.projectId,
+        taskId: resolvedTaskId!,
+        projectId: resolvedProjectId,
+        projectName: project?.name ?? resolvedProjectId,
         userId: params.userId,
         actionType:
           params.category === "run_command"
@@ -90,9 +140,9 @@ export class ToolExecutionManager {
       await this.store.saveApproval(newApproval);
       await this.runLog.record({
         userId: params.userId,
-        projectId: params.projectId,
-        projectName: project?.name ?? params.projectId,
-        taskId: params.taskId,
+        projectId: resolvedProjectId,
+        projectName: project?.name ?? resolvedProjectId,
+        taskId: resolvedTaskId,
         agentName: "SafeGuard Agent",
         toolName: "devpilot_request_approval",
         actionSummary: `Approval required for ${params.toolName}`,

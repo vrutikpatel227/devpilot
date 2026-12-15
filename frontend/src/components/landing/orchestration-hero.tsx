@@ -29,6 +29,7 @@ type NodeState = "idle" | "thinking" | "active" | "handoff" | "completed";
 interface AgentNode {
   id: string;
   label: string;
+  shortLabel: string;
   role: string;
   x: number;
   y: number;
@@ -36,16 +37,16 @@ interface AgentNode {
 }
 
 const AGENT_NODES: AgentNode[] = [
-  { id: "planner", label: "Project Planner", role: "Milestones & Scope", x: 18, y: 18, icon: ClipboardList },
-  { id: "architect", label: "Code Architect", role: "System & API Design", x: 50, y: 11, icon: Layers },
-  { id: "uiux", label: "UI/UX Agent", role: "Design & Accessibility", x: 82, y: 18, icon: Layout },
-  { id: "frontend", label: "Frontend Agent", role: "React & Client State", x: 87, y: 47, icon: Code2 },
-  { id: "backend", label: "Backend Agent", role: "APIs & Auth Logic", x: 82, y: 76, icon: Server },
-  { id: "database", label: "Database Agent", role: "PostgreSQL & RLS", x: 50, y: 89, icon: Database },
-  { id: "debugger", label: "Debugger", role: "Root Cause Analysis", x: 18, y: 76, icon: Bug },
-  { id: "testing", label: "Testing Agent", role: "Vitest & Playwright", x: 13, y: 47, icon: FlaskConical },
-  { id: "reviewer", label: "Code Reviewer", role: "Diff & Quality Gate", x: 31, y: 89, icon: FileSearch },
-  { id: "deploy", label: "Deployment Agent", role: "Build & Release", x: 69, y: 89, icon: Rocket },
+  { id: "planner", label: "Project Planner", shortLabel: "Planner", role: "Milestones & Scope", x: 20, y: 20, icon: ClipboardList },
+  { id: "architect", label: "Code Architect", shortLabel: "Architect", role: "System & API Design", x: 50, y: 10, icon: Layers },
+  { id: "uiux", label: "UI/UX Agent", shortLabel: "UI/UX", role: "Design & Accessibility", x: 80, y: 20, icon: Layout },
+  { id: "frontend", label: "Frontend Agent", shortLabel: "Frontend", role: "React & Client State", x: 86, y: 43, icon: Code2 },
+  { id: "backend", label: "Backend Agent", shortLabel: "Backend", role: "APIs & Auth Logic", x: 84, y: 67, icon: Server },
+  { id: "database", label: "Database Agent", shortLabel: "Database", role: "PostgreSQL & RLS", x: 50, y: 92, icon: Database },
+  { id: "debugger", label: "Debugger", shortLabel: "Debugger", role: "Root Cause Analysis", x: 16, y: 67, icon: Bug },
+  { id: "testing", label: "Testing Agent", shortLabel: "Testing", role: "Vitest & Playwright", x: 14, y: 43, icon: FlaskConical },
+  { id: "reviewer", label: "Code Reviewer", shortLabel: "Reviewer", role: "Diff & Quality Gate", x: 26, y: 86, icon: FileSearch },
+  { id: "deploy", label: "Deployment Agent", shortLabel: "Deploy", role: "Build & Release", x: 74, y: 86, icon: Rocket },
 ];
 
 interface StageSpec {
@@ -345,10 +346,10 @@ export function OrchestrationHero() {
         />
       </div>
 
-      <div className="grid lg:grid-cols-12">
+      <div className="grid min-w-0 lg:grid-cols-12">
         {/* Orbital Network Canvas (Responsive on Mobile, Tablet & Desktop) */}
         <div
-          className="relative h-[350px] overflow-hidden bg-background/80 sm:h-[450px] lg:col-span-8"
+          className="relative h-[360px] min-w-0 overflow-hidden bg-background/80 sm:h-[450px] lg:col-span-8"
           style={{
             backgroundImage:
               "radial-gradient(circle at 50% 50%, rgba(0,229,195,0.07) 0%, transparent 62%)",
@@ -489,7 +490,8 @@ export function OrchestrationHero() {
                     <Icon className={`h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 ${st.text}`} />
                   )}
                   <span className="text-[9px] font-medium text-foreground sm:text-[11px]">
-                    {node.label}
+                    <span className="sm:hidden">{node.shortLabel}</span>
+                    <span className="hidden sm:inline">{node.label}</span>
                   </span>
                 </div>
               </motion.button>
@@ -498,7 +500,7 @@ export function OrchestrationHero() {
         </div>
 
         {/* Core Thought Stream + Node Inspector */}
-        <div className="flex flex-col justify-between border-t border-border-subtle bg-secondary-bg/80 p-4 lg:col-span-4 lg:border-l lg:border-t-0">
+        <div className="flex min-w-0 flex-col justify-between border-t border-border-subtle bg-secondary-bg/80 p-4 lg:col-span-4 lg:border-l lg:border-t-0">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">

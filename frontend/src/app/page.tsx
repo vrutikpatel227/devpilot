@@ -205,7 +205,7 @@ export default function LandingPage() {
   const activeLoop = AGENT_LOOP[loopIndex];
 
   return (
-    <div className="min-h-screen bg-background text-foreground bg-grid-subtle hero-spotlight">
+    <div className="min-h-screen w-full overflow-x-hidden bg-background text-foreground bg-grid-subtle hero-spotlight">
       {/* Top Navigation (Fixed so it stays pinned on all mobile & desktop browsers) */}
       <header className="fixed inset-x-0 top-0 z-40 border-b border-border-subtle bg-panel/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
@@ -312,8 +312,8 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-12">
-            <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-12">
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:col-span-7">
               {AGENT_LOOP.map((item, idx) => {
                 const Icon = item.icon;
                 const isActive = loopIndex === idx;
@@ -349,9 +349,9 @@ export default function LandingPage() {
               })}
             </div>
 
-            <Card className="flex flex-col justify-between space-y-4 lg:col-span-5">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
+            <Card className="flex min-w-0 flex-col justify-between space-y-4 lg:col-span-5">
+              <div className="min-w-0 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                     Live Cognitive Trace (Demo)
                   </span>
@@ -370,7 +370,7 @@ export default function LandingPage() {
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2 }}
-                  className="overflow-x-auto rounded-lg border border-border-subtle bg-background p-3.5 font-mono text-xs text-accent"
+                  className="max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-background p-3.5 font-mono text-xs text-accent sm:whitespace-pre"
                 >
                   {activeLoop.trace}
                 </motion.pre>
@@ -398,8 +398,8 @@ export default function LandingPage() {
             </Link>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="grid gap-3 sm:grid-cols-2 lg:col-span-8">
+          <div className="grid min-w-0 gap-6 lg:grid-cols-12">
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:col-span-8">
               {SHOWCASE_AGENTS.map((agent) => {
                 const Icon = agent.icon;
                 const isSelected = selectedAgent?.id === agent.id;
@@ -438,7 +438,7 @@ export default function LandingPage() {
               })}
             </div>
 
-            <Card className="h-fit space-y-4 lg:col-span-4">
+            <Card className="h-fit min-w-0 space-y-4 lg:col-span-4">
               {selectedAgent ? (
                 <>
                   <div className="flex items-center justify-between">
@@ -525,17 +525,17 @@ export default function LandingPage() {
             </p>
           </div>
           <div className="surface-card overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between border-b border-border-subtle bg-secondary-bg px-4 py-2.5 text-xs">
-              <div className="flex items-center gap-2 font-mono text-secondary">
-                <FileCode2 className="h-3.5 w-3.5 text-accent" />
-                shopsphere-web / src / routes / stripe-webhook.ts
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-secondary-bg px-4 py-2.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2 font-mono text-secondary">
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="truncate">shopsphere-web / src / routes / stripe-webhook.ts</span>
               </div>
               <Badge variant="warning" dot>
                 Approval Requested (APR-301)
               </Badge>
             </div>
-            <div className="grid divide-y divide-border-subtle lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-              <div className="space-y-2 p-4 text-xs lg:col-span-3">
+            <div className="grid min-w-0 divide-y divide-border-subtle lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+              <div className="min-w-0 space-y-2 p-4 text-xs lg:col-span-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
                   Explorer &amp; Agents
                 </p>
@@ -556,7 +556,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-background/50 p-4 font-mono text-xs leading-6 lg:col-span-6">
+              <div className="min-w-0 max-w-full overflow-x-auto bg-background/50 p-4 font-mono text-xs leading-6 lg:col-span-6">
                 <p className="text-error">- router.post(&quot;/stripe&quot;, express.json(), handleWebhook);</p>
                 <p className="text-success">+ router.post(</p>
                 <p className="text-success">+   &quot;/stripe&quot;,</p>
@@ -565,7 +565,7 @@ export default function LandingPage() {
                 <p className="text-success">+ );</p>
               </div>
 
-              <div className="space-y-3 p-4 text-xs lg:col-span-3">
+              <div className="min-w-0 space-y-3 p-4 text-xs lg:col-span-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
                   Terminal &amp; Approval
                 </p>
@@ -584,8 +584,8 @@ export default function LandingPage() {
         </section>
 
         {/* Section 6 & 7 — DevBridge Integration + Security */}
-        <section id="security" className="grid gap-6 lg:grid-cols-2">
-          <Card className="space-y-4">
+        <section id="security" className="grid min-w-0 gap-6 lg:grid-cols-2">
+          <Card className="min-w-0 space-y-4">
             <div className="flex items-center gap-2">
               <Terminal className="h-4 w-4 text-accent" />
               <h2 className="text-base font-semibold">DevBridge MCP Architecture</h2>
@@ -606,7 +606,7 @@ export default function LandingPage() {
             </div>
           </Card>
 
-          <Card className="space-y-4">
+          <Card className="min-w-0 space-y-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-success" />
               <h2 className="text-base font-semibold">Security &amp; Control</h2>

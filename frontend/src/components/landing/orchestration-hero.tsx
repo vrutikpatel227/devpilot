@@ -346,59 +346,9 @@ export function OrchestrationHero() {
       </div>
 
       <div className="grid lg:grid-cols-12">
-        {/* Mobile Responsive Orchestration View (<640px) */}
-        <div className="space-y-3 bg-background/70 p-4 sm:hidden">
-          <div className="surface-card flex items-center justify-between rounded-xl border-accent/45 px-3.5 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <DevPilotLogo size={26} />
-              <div>
-                <p className="font-mono text-[11px] font-semibold text-foreground">
-                  DEVPILOT CORE
-                </p>
-                <p className="text-[10px] font-medium text-accent">
-                  {current.coreStatus}
-                </p>
-              </div>
-            </div>
-            <Badge variant="accent" dot>
-              Stage {current.stage}/7
-            </Badge>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            {AGENT_NODES.map((node) => {
-              const Icon = node.icon;
-              const state: NodeState = current.nodeStates[node.id] ?? "idle";
-              const st = STATE_STYLES[state];
-              const isInspected = inspectedNodeId === node.id;
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() =>
-                    setInspectedNodeId(isInspected ? null : node.id)
-                  }
-                  className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                    st.border
-                  } ${st.bg} ${isInspected ? "ring-2 ring-accent/60" : ""}`}
-                >
-                  {state === "completed" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-                  ) : (
-                    <Icon className={`h-3.5 w-3.5 shrink-0 ${st.text}`} />
-                  )}
-                  <span className="truncate text-[11px] font-medium text-foreground">
-                    {node.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Desktop & Tablet Orbital Network Canvas (>=640px) */}
+        {/* Orbital Network Canvas (Responsive on Mobile, Tablet & Desktop) */}
         <div
-          className="relative hidden h-[450px] overflow-hidden bg-background/80 sm:block lg:col-span-8"
+          className="relative h-[350px] overflow-hidden bg-background/80 sm:h-[450px] lg:col-span-8"
           style={{
             backgroundImage:
               "radial-gradient(circle at 50% 50%, rgba(0,229,195,0.07) 0%, transparent 62%)",
@@ -408,9 +358,9 @@ export function OrchestrationHero() {
           <motion.div
             animate={{ rotate: 360 }}
             transition={{ duration: 80, repeat: Infinity, ease: "linear" }}
-            className="pointer-events-none absolute left-1/2 top-1/2 h-[270px] w-[270px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-white/[0.06]"
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[190px] w-[190px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-white/[0.06] sm:h-[270px] sm:w-[270px]"
           />
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[380px] w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.035]" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[270px] w-[270px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.035] sm:h-[380px] sm:w-[380px]" />
 
           <svg
             viewBox="0 0 100 100"
@@ -495,15 +445,15 @@ export function OrchestrationHero() {
             }}
             transition={{ duration: 1.4, repeat: current.stage === 2 ? Infinity : 0 }}
             style={{ left: "50%", top: "50%" }}
-            className="surface-card absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-2xl border-accent/45 px-5 py-3.5 text-center shadow-[0_0_40px_-10px_rgba(0,229,195,0.28)]"
+            className="surface-card absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-xl border-accent/45 px-3 py-2 text-center shadow-[0_0_40px_-10px_rgba(0,229,195,0.28)] sm:rounded-2xl sm:px-5 sm:py-3.5"
           >
-            <div className="mx-auto mb-1.5 flex h-9 w-9 items-center justify-center rounded-xl bg-accent/15 text-accent">
-              <Cpu className="h-4 w-4" />
+            <div className="mx-auto mb-1 flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent sm:mb-1.5 sm:h-9 sm:w-9 sm:rounded-xl">
+              <Cpu className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </div>
-            <p className="font-mono text-[11px] font-semibold tracking-wider text-foreground">
+            <p className="font-mono text-[9px] font-semibold tracking-wider text-foreground sm:text-[11px]">
               DEVPILOT CORE
             </p>
-            <p className="mt-0.5 text-[10px] font-medium text-accent">
+            <p className="mt-0.5 text-[9px] font-medium text-accent sm:text-[10px]">
               {current.coreStatus}
             </p>
           </motion.div>
@@ -528,17 +478,17 @@ export function OrchestrationHero() {
                 }}
                 transition={{ duration: 0.2 }}
                 style={{ left: `${node.x}%`, top: `${node.y}%` }}
-                className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-xl border px-2.5 py-1.5 transition-colors duration-300 cursor-pointer ${
+                className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-lg border px-1.5 py-1 transition-colors duration-300 cursor-pointer sm:rounded-xl sm:px-2.5 sm:py-1.5 ${
                   st.border
                 } ${st.bg} ${isInspected ? "ring-2 ring-accent/60" : ""}`}
               >
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <div className="flex items-center gap-1 whitespace-nowrap sm:gap-1.5">
                   {state === "completed" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+                    <CheckCircle2 className="h-2.5 w-2.5 text-success sm:h-3.5 sm:w-3.5" />
                   ) : (
-                    <Icon className={`h-3.5 w-3.5 ${st.text}`} />
+                    <Icon className={`h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 ${st.text}`} />
                   )}
-                  <span className="text-[11px] font-medium text-foreground">
+                  <span className="text-[9px] font-medium text-foreground sm:text-[11px]">
                     {node.label}
                   </span>
                 </div>

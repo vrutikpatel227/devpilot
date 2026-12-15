@@ -19,6 +19,9 @@ export interface LiveEvent {
     | "task_update"
     | "approval_update"
     | "terminal_output"
+    | "test_update"
+    | "debug_update"
+    | "deployment_update"
     | "audit_log";
   payload: unknown;
   timestamp: string;

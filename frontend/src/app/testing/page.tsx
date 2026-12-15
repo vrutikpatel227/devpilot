@@ -1,138 +1,137 @@
 "use client";
 
 import React, { useState } from "react";
-import { Bug, FlaskConical, Play } from "lucide-react";
+import Link from "next/link";
+import { FlaskConical, Play } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
-import {
-  Badge,
-  Button,
-  Card,
-  SectionHeader,
-  SeverityBadge,
-} from "@/components/ui/primitives";
+import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
+import { apiFetch } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/utils";
 
 export default function TestingPage() {
-  const { testSuites, runTestSuite, errors } = useDevPilot();
-  const [lang, setLang] = useState<"en" | "hinglish">("en");
+  const { activeProject, testSuites, pushToast } = useDevPilot();
+  const [command, setCommand] = useState("pnpm test");
+  const [running, setRunning] = useState(false);
+  const [pendingApprovalId, setPendingApprovalId] = useState<string | null>(null);
+
+  async function handleRunTests(approvalId?: string) {
+    setRunning(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        requiresApproval?: boolean;
+        approvalId?: string;
+        error?: string;
+      }>("/api/testing/run", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: activeProject.id,
+          command,
+          approvalId,
+        }),
+      });
+      if (res.requiresApproval && res.approvalId) {
+        setPendingApprovalId(res.approvalId);
+        pushToast({
+          title: `SafeGuard Approval Required (${res.approvalId})`,
+          description: "Approve in /approvals, then click Run with Approval.",
+          variant: "warning",
+        });
+      } else if (res.ok) {
+        setPendingApprovalId(null);
+        pushToast({ title: "Tests executed via DevBridge", variant: "success" });
+      } else {
+        pushToast({
+          title: "Test run failed",
+          description: res.error ?? "Check output.",
+          variant: "error",
+        });
+      }
+    } catch (err) {
+      pushToast({
+        title: "Test request failed",
+        description: err instanceof Error ? err.message : "Error",
+        variant: "error",
+      });
+    } finally {
+      setRunning(false);
+    }
+  }
 
   return (
     <AppShell>
       <SectionHeader
-        title="Testing & Debugging"
-        description="Simulated test runner results, build checks, and Error Explainer Agent diagnostics (English & Hinglish)."
-        actions={
-          <div className="flex items-center gap-1 rounded-lg border border-border-subtle bg-panel p-1">
-            <button
-              onClick={() => setLang("en")}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                lang === "en" ? "bg-accent text-white" : "text-secondary"
-              }`}
-            >
-              English
-            </button>
-            <button
-              onClick={() => setLang("hinglish")}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                lang === "hinglish" ? "bg-accent text-white" : "text-secondary"
-              }`}
-            >
-              Hinglish
-            </button>
-          </div>
-        }
+        title="Testing & QA"
+        description={`Live test execution via Testing & QA Agent + DevBridge MCP for ${activeProject.name}.`}
       />
 
-      {/* Test Suites */}
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
-        {testSuites.map((suite) => (
-          <Card key={suite.id} className="flex flex-col justify-between space-y-3">
-            <div className="space-y-2">
+      <Card className="mb-6">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            placeholder="pnpm test"
+            className="flex-1 rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs"
+          />
+          <Button size="sm" loading={running} onClick={() => handleRunTests()}>
+            <Play className="h-3.5 w-3.5" />
+            Run Tests
+          </Button>
+          {pendingApprovalId && (
+            <>
+              <Link href="/approvals">
+                <Button size="sm" variant="secondary">
+                  Approve {pendingApprovalId}
+                </Button>
+              </Link>
+              <Button
+                size="sm"
+                variant="success"
+                loading={running}
+                onClick={() => handleRunTests(pendingApprovalId)}
+              >
+                Re-run with Approval
+              </Button>
+            </>
+          )}
+        </div>
+      </Card>
+
+      {testSuites.length === 0 ? (
+        <Card className="py-10 text-center text-xs text-secondary">
+          No test runs recorded yet in this session. Run tests here or ask ChatGPT:
+          &ldquo;Run tests for my project&rdquo;.
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {testSuites.map((suite) => (
+            <Card key={suite.id} className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <Badge variant="outline">{suite.framework}</Badge>
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <FlaskConical className="h-4 w-4 text-accent" />
+                  {suite.name}
+                </span>
                 <Badge
                   variant={
                     suite.status === "Passed"
                       ? "success"
                       : suite.status === "Running"
-                      ? "accent"
+                      ? "warning"
                       : "error"
                   }
+                  dot
                 >
                   {suite.status}
                 </Badge>
               </div>
-              <h2 className="text-sm font-semibold">{suite.name}</h2>
-              <p className="text-xs text-secondary">
-                {suite.passed}/{suite.total} passed • {suite.failed} failed •{" "}
-                {suite.duration}
+              <p className="text-xs text-muted">
+                {suite.lastRun ? formatRelativeTime(suite.lastRun) : "just now"}
               </p>
-            </div>
-            <div className="flex items-center justify-between border-t border-border-subtle pt-3 text-xs">
-              <span className="text-muted">
-                {formatRelativeTime(suite.lastRun)}
-              </span>
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={suite.status === "Running"}
-                onClick={() => runTestSuite(suite.id)}
-              >
-                <Play className="h-3 w-3" />
-                Re-test (Mock)
-              </Button>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      {/* Error Reports + Explainer */}
-      <div className="space-y-4">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Bug className="h-4 w-4 text-error" />
-          Error Reports & Error Explainer Agent
-        </h2>
-        {errors.map((err) => (
-          <Card key={err.id} className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <SeverityBadge severity={err.severity} />
-                <span className="font-mono text-xs text-muted">
-                  {err.filePath}:{err.line}
-                </span>
-              </div>
-              <Badge variant="outline">{err.status}</Badge>
-            </div>
-
-            <h3 className="text-sm font-semibold text-foreground">{err.title}</h3>
-            <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-background p-3 font-mono text-xs text-error">
-              {err.message}
-            </pre>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="rounded-lg border border-border-subtle bg-elevated p-3 text-xs">
-                <p className="font-semibold text-accent">
-                  Why it happened ({lang === "en" ? "English" : "Hinglish"})
-                </p>
-                <p className="mt-1 leading-relaxed text-foreground">
-                  {lang === "en" ? err.explanationEn : err.explanationHinglish}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border-subtle bg-elevated p-3 text-xs space-y-2">
-                <div>
-                  <p className="font-semibold text-warning">Consequences</p>
-                  <p className="mt-0.5 text-secondary">{err.consequences}</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-success">Suggested Fix</p>
-                  <p className="mt-0.5 text-foreground">{err.suggestedFix}</p>
-                </div>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
+            </Card>
+          ))}
+        </div>
+      )}
     </AppShell>
   );
 }

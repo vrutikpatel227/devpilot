@@ -1,3 +1,4 @@
+import path from "node:path";
 import express from "express";
 import cors from "cors";
 import { z } from "zod";
@@ -396,20 +397,26 @@ app.get("/api/workspace/files", async (req, res) => {
   const dirPath =
     typeof req.query.path === "string" ? req.query.path : ".";
 
+  const project = await store.getProject(projectId);
+  const fullPath =
+    project && !path.isAbsolute(dirPath)
+      ? path.join(project.workspacePath, dirPath === "." ? "" : dirPath)
+      : dirPath;
+
   const result = await toolManager.executeDevBridgeTool({
     userId: claims.sub,
     projectId,
     agentName: "File and Workspace Agent",
     toolName: "list_files",
     category: "read_file",
-    args: { path: dirPath },
-    targetPath: dirPath,
+    args: { path: fullPath },
+    targetPath: fullPath,
   });
   if (!result.ok) {
     res.status(503).json({ ok: false, error: result.error });
     return;
   }
-  res.json({ ok: true, result: result.result });
+  res.json({ ok: true, path: fullPath, result: result.result });
 });
 
 app.get("/api/workspace/file", async (req, res) => {
@@ -423,20 +430,27 @@ app.get("/api/workspace/file", async (req, res) => {
     res.status(400).json({ error: "path query parameter is required." });
     return;
   }
+
+  const project = await store.getProject(projectId);
+  const fullPath =
+    project && !path.isAbsolute(filePath)
+      ? path.join(project.workspacePath, filePath)
+      : filePath;
+
   const result = await toolManager.executeDevBridgeTool({
     userId: claims.sub,
     projectId,
     agentName: "File and Workspace Agent",
     toolName: "read_file",
     category: "read_file",
-    args: { path: filePath },
-    targetPath: filePath,
+    args: { path: fullPath },
+    targetPath: fullPath,
   });
   if (!result.ok) {
     res.status(503).json({ ok: false, error: result.error });
     return;
   }
-  res.json({ ok: true, result: result.result });
+  res.json({ ok: true, path: fullPath, result: result.result });
 });
 
 // Real Terminal Execution via SafeGuard + DevBridge MCP
@@ -463,6 +477,137 @@ app.post("/api/terminal/run", async (req, res) => {
     args: { command: parsed.data.command },
     command: parsed.data.command,
     approvalId: parsed.data.approvalId,
+  });
+  res.json(result);
+});
+
+// Live Testing, Debugging & Deployment Endpoints
+app.post("/api/testing/run", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      command: z.string().default("pnpm test"),
+      approvalId: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const result = await toolManager.executeDevBridgeTool({
+    userId: claims.sub,
+    projectId: parsed.data.projectId,
+    agentName: "Testing and QA Agent",
+    toolName: "run_command",
+    category: "run_command",
+    args: { command: parsed.data.command },
+    command: parsed.data.command,
+    approvalId: parsed.data.approvalId,
+  });
+  liveBus.emit("test_update", {
+    id: `TST-${Date.now().toString(36).toUpperCase()}`,
+    projectId: parsed.data.projectId,
+    name: parsed.data.command,
+    framework: "Vitest",
+    status: result.requiresApproval ? "Running" : result.ok ? "Passed" : "Failed",
+    output: result.ok ? result.result : result.error,
+    lastRun: new Date().toISOString(),
+  });
+  res.json(result);
+});
+
+app.post("/api/debugging/explain", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      errorMessage: z.string().min(2),
+      filePath: z.string().optional(),
+      language: z.enum(["en", "hinglish"]).default("en"),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const base = orchestrator.explainError({
+    errorMessage: parsed.data.errorMessage,
+    language: parsed.data.language,
+  });
+  const llmRes = await llm.complete(
+    "You are DevPilot Debugger Agent. Explain WHY the error occurred and propose a concise fix.",
+    parsed.data.errorMessage
+  );
+  const report = {
+    id: `ERR-${Date.now().toString(36).toUpperCase()}`,
+    projectId: parsed.data.projectId,
+    taskId: "TSK-DEBUG",
+    filePath: parsed.data.filePath ?? "runtime",
+    line: 1,
+    title: parsed.data.errorMessage.slice(0, 80),
+    message: parsed.data.errorMessage,
+    severity: "High",
+    explanationEn: llmRes.usedExternalModel ? llmRes.text : base.why,
+    explanationHinglish: base.why,
+    consequences: base.consequences,
+    suggestedFix: base.suggestedFix,
+    status: "Fix Proposed",
+  };
+  liveBus.setAgentActivity({
+    agentId: "agent-debugger",
+    agentName: "Debugger Agent",
+    role: "Root Cause Investigation",
+    status: "Completed",
+    currentTask: `Diagnosed: ${parsed.data.errorMessage.slice(0, 60)}`,
+    projectId: parsed.data.projectId,
+    startedAt: new Date().toISOString(),
+    outputSummary: report.suggestedFix,
+  });
+  liveBus.emit("debug_update", report);
+  res.json({ report, usedExternalLLM: llmRes.usedExternalModel });
+});
+
+app.post("/api/deployments/prepare", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      provider: z.enum(["Vercel", "Render"]).default("Render"),
+      environment: z.enum(["Preview", "Production"]).default("Production"),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const result = await toolManager.executeDevBridgeTool({
+    userId: claims.sub,
+    projectId: parsed.data.projectId,
+    agentName: "Deployment and DevOps Agent",
+    toolName: "deploy_production",
+    category: "deploy_production",
+    args: {
+      provider: parsed.data.provider,
+      environment: parsed.data.environment,
+    },
+  });
+  liveBus.emit("deployment_update", {
+    id: `DEP-${Date.now().toString(36).toUpperCase()}`,
+    projectId: parsed.data.projectId,
+    provider: parsed.data.provider,
+    environment: parsed.data.environment,
+    status: result.requiresApproval ? "Awaiting Approval" : "Ready",
+    createdAt: new Date().toISOString(),
+    logs: [
+      `[Deployment Agent] Prepared ${parsed.data.environment} release for ${parsed.data.provider}.`,
+      result.requiresApproval
+        ? `[SafeGuard] Waiting for explicit approval (${result.approvalId}).`
+        : "[SafeGuard] Approved.",
+    ],
   });
   res.json(result);
 });
@@ -718,6 +863,17 @@ if (require.main === module) {
     .runInitialMigration()
     .then((m) => console.log(`Startup migration: ${m.detail}`))
     .catch((err) => console.error("Startup migration error:", err));
+
+  if (env.DEVBRIDGE_MCP_URL) {
+    devBridge
+      .connect()
+      .then((s) =>
+        console.log(
+          `DevBridge startup connect: connected=${s.connected} tools=${s.availableTools.length}`
+        )
+      )
+      .catch(() => {});
+  }
 
   app.listen(env.PORT, () => {
     console.log(

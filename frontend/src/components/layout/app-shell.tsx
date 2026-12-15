@@ -348,11 +348,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 onChange={(e) => setActiveProjectId(e.target.value)}
                 className="max-w-[170px] truncate rounded-lg border border-border-subtle bg-elevated px-2.5 py-1.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-accent sm:max-w-[220px]"
               >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                {projects.length === 0 ? (
+                  <option value="">No project yet</option>
+                ) : (
+                  projects.map((p) => {
+                    const folderName = p.workspacePath
+                      ? p.workspacePath.split(/[/\\]/).filter(Boolean).pop()
+                      : "";
+                    const label =
+                      folderName && folderName.toLowerCase() !== p.name.toLowerCase()
+                        ? `${p.name} (${folderName})`
+                        : p.name;
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {label}
+                      </option>
+                    );
+                  })
+                )}
               </select>
 
               <Badge

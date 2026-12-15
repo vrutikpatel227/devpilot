@@ -136,7 +136,7 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isOrchestrating, setIsOrchestrating] = useState(false);
   const [testSuites, setTestSuites] = useState<TestSuite[]>([]);
-  const [errors] = useState<ErrorReport[]>([]);
+  const [errors, setErrors] = useState<ErrorReport[]>([]);
   const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -304,6 +304,15 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         } else if (parsed.type === "terminal_output") {
           const term = parsed.payload as LiveTerminalEntry;
           setLiveTerminalEntries((prev) => [term, ...prev]);
+        } else if (parsed.type === "test_update") {
+          const suite = parsed.payload as TestSuite;
+          setTestSuites((prev) => [suite, ...prev]);
+        } else if (parsed.type === "debug_update") {
+          const err = parsed.payload as ErrorReport;
+          setErrors((prev) => [err, ...prev]);
+        } else if (parsed.type === "deployment_update") {
+          const dep = parsed.payload as DeploymentRecord;
+          setDeployments((prev) => [dep, ...prev]);
         }
       } catch {
         // Ignore malformed SSE frame

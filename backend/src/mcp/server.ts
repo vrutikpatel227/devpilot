@@ -106,16 +106,84 @@ export function createDevPilotMcpServer(deps: {
     "devpilot_explain_error",
     "Explain a technical error starting with WHY it occurred, in English or Hinglish.",
     {
+      projectId: z.string().default("proj-default"),
       errorMessage: z.string().min(2),
+      filePath: z.string().optional(),
       language: z.enum(["en", "hinglish"]).default("en"),
     },
     async (args) => {
-      return textResult(
-        deps.orchestrator.explainError({
-          errorMessage: String(args.errorMessage ?? ""),
-          language: args.language === "hinglish" ? "hinglish" : "en",
-        })
-      );
+      const errorMessage = String(args.errorMessage ?? "");
+      const language = args.language === "hinglish" ? "hinglish" : "en";
+      const projectId = String(args.projectId ?? "proj-default");
+      const explained = deps.orchestrator.explainError({
+        errorMessage,
+        language,
+      });
+      const report = {
+        id: `ERR-${Date.now().toString(36).toUpperCase()}`,
+        projectId,
+        taskId: "TSK-DEBUG",
+        filePath: typeof args.filePath === "string" ? args.filePath : "runtime",
+        line: 1,
+        title: errorMessage.slice(0, 80),
+        message: errorMessage,
+        severity: "High",
+        explanationEn: language === "en" ? explained.why : explained.why,
+        explanationHinglish: language === "hinglish" ? explained.why : explained.why,
+        consequences: explained.consequences,
+        suggestedFix: explained.suggestedFix,
+        status: "Fix Proposed",
+      };
+      liveBus.setAgentActivity({
+        agentId: "agent-debugger",
+        agentName: "Debugger Agent",
+        role: "Root Cause Investigation",
+        status: "Completed",
+        currentTask: `Diagnosed error: ${errorMessage.slice(0, 60)}`,
+        projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary: explained.suggestedFix,
+      });
+      liveBus.emit("debug_update", report);
+      return textResult({ ...explained, report });
+    }
+  );
+
+  register(
+    "devpilot_run_tests",
+    "Run project tests via SafeGuard + DevBridge MCP and stream live results to /testing.",
+    {
+      projectId: z.string().default("proj-default"),
+      command: z.string().default("pnpm test"),
+      approvalId: z.string().optional(),
+    },
+    async (args) => {
+      const projectId = String(args.projectId ?? "proj-default");
+      const command = String(args.command ?? "pnpm test");
+      const res = await deps.toolManager.executeDevBridgeTool({
+        userId,
+        projectId,
+        agentName: "Testing and QA Agent",
+        toolName: "run_command",
+        category: "run_command",
+        args: { command },
+        command,
+        approvalId: typeof args.approvalId === "string" ? args.approvalId : undefined,
+      });
+      liveBus.emit("test_update", {
+        id: `TST-${Date.now().toString(36).toUpperCase()}`,
+        projectId,
+        name: command,
+        framework: "Vitest",
+        status: res.requiresApproval
+          ? "Running"
+          : res.ok
+          ? "Passed"
+          : "Failed",
+        output: res.ok ? res.result : res.error,
+        lastRun: new Date().toISOString(),
+      });
+      return textResult(res);
     }
   );
 

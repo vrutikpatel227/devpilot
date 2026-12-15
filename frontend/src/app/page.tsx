@@ -586,14 +586,20 @@ export default function LandingPage() {
         {/* Section 6 & 7 — DevBridge Integration + Security */}
         <section id="security" className="grid min-w-0 gap-6 lg:grid-cols-2">
           <Card className="min-w-0 space-y-4">
-            <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-accent" />
-              <h2 className="text-base font-semibold">DevBridge MCP Architecture</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-accent" />
+                <h2 className="text-base font-semibold">DevBridge MCP Architecture</h2>
+              </div>
+              <Badge variant="accent" dot>
+                Companion Tool
+              </Badge>
             </div>
             <p className="text-xs leading-relaxed text-secondary">
-              DevPilot never duplicates or bypasses your local execution bridge. Every
-              file operation and terminal command flows through SafeGuard to your
-              existing DevBridge MCP server.
+              DevBridge MCP is our companion local execution tool built for direct,
+              permission-gated file writes, terminal commands, and repository inspection.
+              DevPilot never bypasses it — every approved operation flows through
+              SafeGuard straight to your authorized DevBridge workspace.
             </p>
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-secondary-bg p-3.5 font-mono text-xs">
               <span className="text-accent">DevPilot Intelligence</span>
@@ -603,6 +609,21 @@ export default function LandingPage() {
               <span className="text-handoff">DevBridge MCP</span>
               <span className="text-muted">→</span>
               <span className="text-success">Authorized Workspace</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-muted">
+                Need local PC file &amp; terminal execution? Pair DevBridge in 1 click.
+              </span>
+              <a
+                href="https://devbridge-mcp.onrender.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Button size="sm" variant="secondary">
+                  Open DevBridge MCP
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </a>
             </div>
           </Card>
 

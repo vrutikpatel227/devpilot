@@ -70,7 +70,6 @@ export default function ConnectAIPage() {
 
   // Option 3: Direct Dashboard AI API Key Config (.env optional)
   const [provider, setProvider] = useState<ProviderId>("openrouter");
-  const [model, setModel] = useState(DEFAULT_MODELS.openrouter);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [savingLlm, setSavingLlm] = useState(false);
@@ -236,7 +235,6 @@ export default function ConnectAIPage() {
         method: "POST",
         body: JSON.stringify({
           provider,
-          model: model.trim(),
           apiKey: apiKey.trim(),
           baseUrl: provider === "custom" && baseUrl.trim() ? baseUrl.trim() : undefined,
         }),
@@ -660,7 +658,7 @@ Authentication: No authentication`}
           )}
         </div>
 
-        <form onSubmit={handleSaveLlm} className="grid gap-3 md:grid-cols-3">
+        <form onSubmit={handleSaveLlm} className="grid gap-3 md:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-secondary">
               Provider
@@ -668,9 +666,7 @@ Authentication: No authentication`}
             <select
               value={provider}
               onChange={(e) => {
-                const p = e.target.value as ProviderId;
-                setProvider(p);
-                setModel(DEFAULT_MODELS[p]);
+                setProvider(e.target.value as ProviderId);
               }}
               className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-foreground"
             >
@@ -692,18 +688,6 @@ Authentication: No authentication`}
 
           <div>
             <label className="mb-1 block text-xs font-medium text-secondary">
-              Model
-            </label>
-            <input
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              required
-              className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-secondary">
               API Key
             </label>
             <input
@@ -717,7 +701,7 @@ Authentication: No authentication`}
           </div>
 
           {provider === "custom" && (
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <label className="mb-1 block text-xs font-medium text-secondary">
                 Custom Chat Completions Base URL
               </label>
@@ -732,7 +716,7 @@ Authentication: No authentication`}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 md:col-span-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2 md:col-span-2 pt-1">
             <Button type="submit" size="sm" loading={savingLlm}>
               <Save className="h-3.5 w-3.5" />
               Save &amp; Activate

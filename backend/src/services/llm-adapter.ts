@@ -12,6 +12,23 @@ export type AIProvider =
   | "anthropic"
   | "gemini";
 
+export const PROVIDER_DEFAULT_MODELS: Record<AIProvider, string> = {
+  openrouter: "openrouter/free",
+  groq: "llama-3.3-70b-versatile",
+  mistral: "mistral-small-latest",
+  together: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+  deepseek: "deepseek-chat",
+  custom: "gpt-4o-mini",
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-sonnet-latest",
+  gemini: "gemini-2.5-flash",
+};
+
+const PROVIDER_FALLBACK_MODELS: Partial<Record<AIProvider, string>> = {
+  groq: "llama-3.1-8b-instant",
+  openrouter: "meta-llama/llama-3.3-70b-instruct:free",
+};
+
 const OPENAI_COMPAT_URLS: Record<string, string> = {
   openai: "https://api.openai.com/v1/chat/completions",
   openrouter: "https://openrouter.ai/api/v1/chat/completions",
@@ -31,7 +48,7 @@ export interface LLMCompletionResult {
 
 /**
  * Provider-independent model adapter.
- * Supports direct runtime configuration from the dashboard (including free-tier providers)
+ * Supports direct runtime configuration from the dashboard (only Provider + API Key required)
  * OR optional .env config.
  */
 export class LLMAdapter {
@@ -42,12 +59,15 @@ export class LLMAdapter {
 
   setRuntimeConfig(config: {
     provider: AIProvider;
-    model: string;
+    model?: string;
     apiKey: string;
     baseUrl?: string;
   }) {
     this.runtimeProvider = config.provider;
-    this.runtimeModel = config.model.trim();
+    this.runtimeModel =
+      config.model && config.model.trim().length > 0
+        ? config.model.trim()
+        : PROVIDER_DEFAULT_MODELS[config.provider];
     this.runtimeApiKey = config.apiKey.trim();
     this.runtimeBaseUrl = config.baseUrl?.trim() || null;
   }
@@ -66,10 +86,10 @@ export class LLMAdapter {
     baseUrl: string | null;
     source: "dashboard" | "env" | "none";
   } {
-    if (this.runtimeApiKey && this.runtimeProvider && this.runtimeModel) {
+    if (this.runtimeApiKey && this.runtimeProvider) {
       return {
         provider: this.runtimeProvider,
-        model: this.runtimeModel,
+        model: this.runtimeModel || PROVIDER_DEFAULT_MODELS[this.runtimeProvider],
         apiKey: this.runtimeApiKey,
         baseUrl: this.runtimeBaseUrl,
         source: "dashboard",
@@ -78,7 +98,7 @@ export class LLMAdapter {
     if (env.AI_API_KEY && env.AI_API_KEY.trim().length > 0) {
       return {
         provider: env.AI_PROVIDER,
-        model: env.AI_MODEL,
+        model: env.AI_MODEL || PROVIDER_DEFAULT_MODELS[env.AI_PROVIDER],
         apiKey: env.AI_API_KEY.trim(),
         baseUrl: null,
         source: "env",
@@ -105,6 +125,61 @@ export class LLMAdapter {
       baseUrl: active.baseUrl ?? undefined,
       configured: active.source !== "none",
       source: active.source,
+    };
+  }
+
+  private async callOpenAiCompatible(
+    endpoint: string,
+    provider: AIProvider,
+    model: string,
+    apiKey: string,
+    systemPrompt: string,
+    userPrompt: string
+  ): Promise<{ ok: boolean; status: number; text: string; error?: string }> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (provider === "openrouter") {
+      headers["HTTP-Referer"] = "https://devpilot-frontend-ghjg.onrender.com";
+      headers["X-Title"] = "DevPilot AI";
+    }
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        temperature: 0.2,
+      }),
+    });
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = (await res.json()) as {
+          error?: { message?: string };
+          message?: string;
+        };
+        const msg = errJson?.error?.message || errJson?.message;
+        if (msg) detail = `${detail}: ${msg}`;
+      } catch {
+        // Ignore JSON parse error
+      }
+      return { ok: false, status: res.status, text: "", error: `${provider} API (${detail})` };
+    }
+
+    const json = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    return {
+      ok: true,
+      status: res.status,
+      text: json.choices?.[0]?.message?.content ?? "",
     };
   }
 
@@ -185,46 +260,51 @@ export class LLMAdapter {
         };
       }
 
-      // OpenAI & all OpenAI-compatible providers (OpenRouter, Groq, Mistral, Together, DeepSeek, Custom)
       const endpoint =
         active.provider === "custom"
           ? active.baseUrl || "https://api.openai.com/v1/chat/completions"
           : OPENAI_COMPAT_URLS[active.provider] ||
             "https://api.openai.com/v1/chat/completions";
 
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${active.apiKey}`,
-      };
-      if (active.provider === "openrouter") {
-        headers["HTTP-Referer"] = "https://devpilot-frontend-ghjg.onrender.com";
-        headers["X-Title"] = "DevPilot AI";
+      const first = await this.callOpenAiCompatible(
+        endpoint,
+        active.provider,
+        active.model,
+        active.apiKey,
+        systemPrompt,
+        safeUserPrompt
+      );
+      if (first.ok) {
+        return {
+          usedExternalModel: true,
+          provider: active.provider,
+          model: active.model,
+          text: first.text,
+        };
       }
 
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: active.model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: safeUserPrompt },
-          ],
-          temperature: 0.2,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`${active.provider} API returned HTTP ${res.status}`);
+      // Automatic fallback if a model returns 404/400 on free-tier routers
+      const fallbackModel = PROVIDER_FALLBACK_MODELS[active.provider];
+      if ((first.status === 404 || first.status === 400) && fallbackModel && fallbackModel !== active.model) {
+        const retry = await this.callOpenAiCompatible(
+          endpoint,
+          active.provider,
+          fallbackModel,
+          active.apiKey,
+          systemPrompt,
+          safeUserPrompt
+        );
+        if (retry.ok) {
+          return {
+            usedExternalModel: true,
+            provider: active.provider,
+            model: fallbackModel,
+            text: retry.text,
+          };
+        }
       }
-      const json = (await res.json()) as {
-        choices?: { message?: { content?: string } }[];
-      };
-      return {
-        usedExternalModel: true,
-        provider: active.provider,
-        model: active.model,
-        text: json.choices?.[0]?.message?.content ?? "",
-      };
+
+      throw new Error(first.error || `${active.provider} API returned HTTP ${first.status}`);
     } catch (err) {
       return {
         usedExternalModel: false,

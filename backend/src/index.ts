@@ -747,7 +747,7 @@ app.post("/api/config/llm", async (req, res) => {
         "anthropic",
         "gemini",
       ]),
-      model: z.string().min(1),
+      model: z.string().optional(),
       apiKey: z.string().min(6),
       baseUrl: z.string().url().optional(),
     })
@@ -757,9 +757,10 @@ app.post("/api/config/llm", async (req, res) => {
     return;
   }
   llm.setRuntimeConfig(parsed.data);
+  const activeLlm = llm.getStatus();
   await store.saveAppSetting("llm_config", {
-    provider: parsed.data.provider,
-    model: parsed.data.model,
+    provider: activeLlm.provider,
+    model: activeLlm.model,
     apiKey: parsed.data.apiKey,
     baseUrl: parsed.data.baseUrl ?? null,
   });
@@ -769,13 +770,13 @@ app.post("/api/config/llm", async (req, res) => {
     projectName: "DevPilot System",
     agentName: "SafeGuard Agent",
     toolName: "devpilot_configure_llm",
-    actionSummary: `Configured ${parsed.data.provider} (${parsed.data.model}) from dashboard`,
-    inputSummary: `provider=${parsed.data.provider}, apiKey=[REDACTED]`,
+    actionSummary: `Configured ${activeLlm.provider} (${activeLlm.model}) from dashboard`,
+    inputSummary: `provider=${activeLlm.provider}, apiKey=[REDACTED]`,
     resultSummary: "Runtime AI adapter active",
     approvedByUser: true,
     status: "Success",
   });
-  res.json(llm.getStatus());
+  res.json(activeLlm);
 });
 
 app.delete("/api/config/llm", async (_req, res) => {

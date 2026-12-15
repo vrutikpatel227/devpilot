@@ -206,8 +206,8 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground bg-grid-subtle hero-spotlight">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-border-subtle bg-panel/90 backdrop-blur-md">
+      {/* Top Navigation (Fixed so it stays pinned on all mobile & desktop browsers) */}
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-border-subtle bg-panel/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
             <DevPilotLogo size={28} />
@@ -265,7 +265,7 @@ export default function LandingPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-16 px-4 py-10 sm:px-6 sm:py-14">
+      <main className="mx-auto max-w-6xl space-y-16 px-4 pt-24 pb-10 sm:px-6 sm:pt-28 sm:pb-14">
         {/* Section 1 — Hero */}
         <section id="product" className="space-y-10">
           <div className="mx-auto max-w-3xl space-y-5 text-center">

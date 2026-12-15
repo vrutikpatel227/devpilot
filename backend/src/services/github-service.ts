@@ -2,30 +2,96 @@ import { Octokit } from "@octokit/rest";
 import { env } from "../config/env";
 import { SafeGuard } from "../security/safeguard";
 
-export class GitHubService {
-  private octokit: Octokit | null;
+export interface GitHubConfigStatus {
+  configured: boolean;
+  hasToken: boolean;
+  source: "dashboard" | "env" | "none";
+  repoUrl: string;
+  parsedRepo: { owner: string; repo: string } | null;
+}
 
-  constructor() {
-    this.octokit = env.GITHUB_TOKEN
-      ? new Octokit({ auth: env.GITHUB_TOKEN })
-      : null;
+export function parseGitHubRepoUrl(
+  input?: string | null
+): { owner: string; repo: string } | null {
+  if (!input || !input.trim()) return null;
+  const cleaned = input.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+  const urlMatch = cleaned.match(
+    /(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)/i
+  );
+  if (urlMatch?.[1] && urlMatch?.[2]) {
+    return { owner: urlMatch[1], repo: urlMatch[2] };
+  }
+  const shortMatch = cleaned.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
+  if (shortMatch?.[1] && shortMatch?.[2]) {
+    return { owner: shortMatch[1], repo: shortMatch[2] };
+  }
+  return null;
+}
+
+export class GitHubService {
+  private runtimeToken: string | null = null;
+  private runtimeRepoUrl: string | null = null;
+
+  setRuntimeConfig(config: { token?: string | null; repoUrl?: string | null }) {
+    if (config.token !== undefined) {
+      this.runtimeToken = config.token?.trim() || null;
+    }
+    if (config.repoUrl !== undefined) {
+      this.runtimeRepoUrl = config.repoUrl?.trim() || null;
+    }
+  }
+
+  clearRuntimeConfig() {
+    this.runtimeToken = null;
+    this.runtimeRepoUrl = null;
+  }
+
+  private getEffectiveToken(): string | null {
+    if (this.runtimeToken) return this.runtimeToken;
+    if (env.GITHUB_TOKEN && env.GITHUB_TOKEN.trim().length > 0) {
+      return env.GITHUB_TOKEN.trim();
+    }
+    return null;
   }
 
   isConfigured(): boolean {
-    return this.octokit !== null;
+    return this.getEffectiveToken() !== null;
   }
 
-  private ensureClient(): Octokit {
-    if (!this.octokit) {
+  getStatus(): GitHubConfigStatus {
+    const token = this.getEffectiveToken();
+    const repoUrl = this.runtimeRepoUrl || "";
+    const parsedRepo = parseGitHubRepoUrl(repoUrl);
+    const source: "dashboard" | "env" | "none" =
+      this.runtimeToken || this.runtimeRepoUrl
+        ? "dashboard"
+        : env.GITHUB_TOKEN
+        ? "env"
+        : "none";
+    return {
+      configured: Boolean(token || parsedRepo),
+      hasToken: Boolean(token),
+      source,
+      repoUrl,
+      parsedRepo,
+    };
+  }
+
+  private getClient(allowPublicRead = false): Octokit {
+    const token = this.getEffectiveToken();
+    if (!token) {
+      if (allowPublicRead) {
+        return new Octokit();
+      }
       throw new Error(
-        "GITHUB_TOKEN is not configured. Set GITHUB_TOKEN in backend .env to enable GitHub operations."
+        "GitHub Token is required for write operations or private repos. Add it on the GitHub page (/github)."
       );
     }
-    return this.octokit;
+    return new Octokit({ auth: token });
   }
 
   async listRepositories() {
-    const client = this.ensureClient();
+    const client = this.getClient(false);
     const { data } = await client.repos.listForAuthenticatedUser({
       sort: "updated",
       per_page: 25,
@@ -42,13 +108,41 @@ export class GitHubService {
   }
 
   async getRepositoryOverview(owner: string, repo: string) {
-    const client = this.ensureClient();
-    const [repoResp, branchesResp, pullsResp, runsResp] = await Promise.all([
+    const client = this.getClient(true);
+    const [repoResp, branchesResp, pullsResp] = await Promise.all([
       client.repos.get({ owner, repo }),
       client.repos.listBranches({ owner, repo, per_page: 20 }),
       client.pulls.list({ owner, repo, state: "open", per_page: 20 }),
-      client.actions.listWorkflowRunsForRepo({ owner, repo, per_page: 10 }),
     ]);
+
+    let workflows: {
+      id: string;
+      name: string;
+      branch: string;
+      status: string;
+      triggeredAt: string;
+    }[] = [];
+    try {
+      const runsResp = await client.actions.listWorkflowRunsForRepo({
+        owner,
+        repo,
+        per_page: 10,
+      });
+      workflows = runsResp.data.workflow_runs.map((w) => ({
+        id: String(w.id),
+        name: w.name ?? "Workflow",
+        branch: w.head_branch ?? "",
+        status:
+          w.conclusion === "success"
+            ? "Success"
+            : w.conclusion === "failure"
+            ? "Failed"
+            : "In Progress",
+        triggeredAt: w.created_at,
+      }));
+    } catch {
+      workflows = [];
+    }
 
     return {
       repository: {
@@ -69,32 +163,80 @@ export class GitHubService {
         status: pr.draft ? "Draft" : "Open",
         author: pr.user?.login ?? "unknown",
         updatedAt: pr.updated_at,
+        htmlUrl: pr.html_url,
       })),
-      workflows: runsResp.data.workflow_runs.map((w) => ({
-        id: String(w.id),
-        name: w.name ?? "Workflow",
-        branch: w.head_branch ?? "",
-        status:
-          w.conclusion === "success"
-            ? "Success"
-            : w.conclusion === "failure"
-            ? "Failed"
-            : "In Progress",
-        triggeredAt: w.created_at,
-      })),
+      workflows,
     };
   }
 
-  async createBranch(owner: string, repo: string, branchName: string, baseBranch = "main") {
+  async listRepoFiles(owner: string, repo: string, dirPath = "", ref?: string) {
+    const client = this.getClient(true);
+    const { data } = await client.repos.getContent({
+      owner,
+      repo,
+      path: dirPath.replace(/^\/+/, ""),
+      ...(ref ? { ref } : {}),
+    });
+    if (!Array.isArray(data)) {
+      return [
+        {
+          name: data.name,
+          path: data.path,
+          type: data.type,
+          size: data.size ?? 0,
+        },
+      ];
+    }
+    return data.map((item) => ({
+      name: item.name,
+      path: item.path,
+      type: item.type,
+      size: item.size ?? 0,
+    }));
+  }
+
+  async getRepoFile(owner: string, repo: string, filePath: string, ref?: string) {
+    const client = this.getClient(true);
+    const { data } = await client.repos.getContent({
+      owner,
+      repo,
+      path: filePath.replace(/^\/+/, ""),
+      ...(ref ? { ref } : {}),
+    });
+    if (Array.isArray(data) || data.type !== "file") {
+      throw new Error(`"${filePath}" is a directory, not a file.`);
+    }
+    const content = data.content
+      ? Buffer.from(data.content, "base64").toString("utf8")
+      : "";
+    return {
+      path: data.path,
+      sha: data.sha,
+      size: data.size,
+      content,
+    };
+  }
+
+  async createBranch(
+    owner: string,
+    repo: string,
+    branchName: string,
+    baseBranch?: string
+  ) {
     const branchCheck = SafeGuard.validateGitBranch(branchName);
     if (!branchCheck.allowed) {
       throw new Error(branchCheck.reason);
     }
-    const client = this.ensureClient();
+    const client = this.getClient(false);
+    let base = baseBranch;
+    if (!base) {
+      const repoInfo = await client.repos.get({ owner, repo });
+      base = repoInfo.data.default_branch;
+    }
     const { data: refData } = await client.git.getRef({
       owner,
       repo,
-      ref: `heads/${baseBranch}`,
+      ref: `heads/${base}`,
     });
     const { data } = await client.git.createRef({
       owner,
@@ -102,6 +244,98 @@ export class GitHubService {
       ref: `refs/heads/${branchName}`,
       sha: refData.object.sha,
     });
-    return { ref: data.ref, sha: data.object.sha };
+    return { ref: data.ref, sha: data.object.sha, baseBranch: base };
+  }
+
+  async commitFile(params: {
+    owner: string;
+    repo: string;
+    branch: string;
+    filePath: string;
+    content: string;
+    message: string;
+  }) {
+    const branchCheck = SafeGuard.validateGitBranch(params.branch);
+    if (!branchCheck.allowed) {
+      throw new Error(branchCheck.reason);
+    }
+    const client = this.getClient(false);
+
+    // Ensure branch exists (create from default branch if missing)
+    try {
+      await client.git.getRef({
+        owner: params.owner,
+        repo: params.repo,
+        ref: `heads/${params.branch}`,
+      });
+    } catch {
+      await this.createBranch(params.owner, params.repo, params.branch);
+    }
+
+    const cleanPath = params.filePath.replace(/^\/+/, "");
+    let existingSha: string | undefined;
+    try {
+      const { data: existing } = await client.repos.getContent({
+        owner: params.owner,
+        repo: params.repo,
+        path: cleanPath,
+        ref: params.branch,
+      });
+      if (!Array.isArray(existing) && existing.type === "file") {
+        existingSha = existing.sha;
+      }
+    } catch {
+      // New file
+    }
+
+    const { data } = await client.repos.createOrUpdateFileContents({
+      owner: params.owner,
+      repo: params.repo,
+      path: cleanPath,
+      message: params.message,
+      content: Buffer.from(params.content, "utf8").toString("base64"),
+      branch: params.branch,
+      ...(existingSha ? { sha: existingSha } : {}),
+    });
+
+    return {
+      path: cleanPath,
+      branch: params.branch,
+      commitSha: data.commit.sha,
+      htmlUrl: data.commit.html_url,
+    };
+  }
+
+  async createPullRequest(params: {
+    owner: string;
+    repo: string;
+    title: string;
+    head: string;
+    base?: string;
+    body?: string;
+  }) {
+    const client = this.getClient(false);
+    let base = params.base;
+    if (!base) {
+      const repoInfo = await client.repos.get({
+        owner: params.owner,
+        repo: params.repo,
+      });
+      base = repoInfo.data.default_branch;
+    }
+    const { data } = await client.pulls.create({
+      owner: params.owner,
+      repo: params.repo,
+      title: params.title,
+      head: params.head,
+      base,
+      body: params.body ?? "Created by DevPilot AI Orchestrator.",
+    });
+    return {
+      number: data.number,
+      title: data.title,
+      htmlUrl: data.html_url,
+      state: data.state,
+    };
   }
 }

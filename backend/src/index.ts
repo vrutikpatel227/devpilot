@@ -8,7 +8,7 @@ import { DataStore } from "./db/store";
 import { RunLogService } from "./services/runlog";
 import { AuthService } from "./services/auth-service";
 import { DevBridgeClient } from "./services/devbridge-client";
-import { GitHubService } from "./services/github-service";
+import { GitHubService, parseGitHubRepoUrl } from "./services/github-service";
 import { LLMAdapter } from "./services/llm-adapter";
 import { ToolExecutionManager } from "./services/tool-manager";
 import { DevPilotOrchestrator } from "./agents/orchestrator";
@@ -315,6 +315,9 @@ app.post("/api/workspace/chat", async (req, res) => {
   const projectId = project?.id ?? parsed.data.projectId;
   const workspacePath = project?.workspacePath || "workspace";
   const bridgeConnected = devBridge.getStatus().connected;
+  const ghStatus = github.getStatus();
+  const activeRepo =
+    parseGitHubRepoUrl(project?.repositoryUrl) || ghStatus.parsedRepo;
 
   liveBus.setAgentActivity({
     agentId: "orchestrator",
@@ -335,13 +338,17 @@ app.post("/api/workspace/chat", async (req, res) => {
 Active Project: ${project?.name ?? "Default Workspace"} (${projectId})
 Workspace Path: ${workspacePath}
 DevBridge Local Execution Connected: ${bridgeConnected ? "YES" : "NO"}
+GitHub Connected Repo: ${activeRepo ? `${activeRepo.owner}/${activeRepo.repo}` : "NONE"} (Write Token: ${ghStatus.hasToken ? "YES" : "NO"})
 
 Respond clearly and helpfully to any question, coding request, or debugging task.
-ONLY if the user explicitly asks to perform an action on their project files or terminal, append ONE JSON block at the very end in \`\`\`json ... \`\`\` format:
-- Create/update a file: {"action":"write_file","path":"relative/file.ext","content":"...","reason":"short reason"}
+ONLY if the user explicitly asks to perform an action on their project files, terminal, or GitHub repo, append ONE JSON block at the very end in \`\`\`json ... \`\`\` format:
+- Create/update a local file: {"action":"write_file","path":"relative/file.ext","content":"...","reason":"short reason"}
 - Run terminal command: {"action":"run_command","command":"...","reason":"short reason"}
-- Read a file: {"action":"read_file","path":"relative/file.ext"}
-- List workspace files: {"action":"list_dir","path":"."}
+- Read a local file: {"action":"read_file","path":"relative/file.ext"}
+- List local workspace files: {"action":"list_dir","path":"."}
+- List GitHub repo files: {"action":"github_list_files","path":""}
+- Read GitHub repo file: {"action":"github_read_file","path":"README.md"}
+- Commit file to GitHub (on safe devpilot/* branch): {"action":"github_commit_file","path":"README.md","content":"...","branch":"devpilot/update","message":"Update README"}
 - Create multi-agent sprint plan: {"action":"plan_tasks","request":"..."}
 For normal questions or explanations, just reply directly in clear text/markdown without any JSON action block.`;
 
@@ -460,6 +467,64 @@ For normal questions or explanations, just reply directly in clear text/markdown
       replyText = `${replyText ? `${replyText}\n\n` : ""}Could not read \`${rel}\`: ${readRes.error ?? "DevBridge unavailable"}`;
     }
   } else if (
+    actionPayload?.action === "github_list_files" &&
+    activeRepo
+  ) {
+    try {
+      const files = await github.listRepoFiles(
+        activeRepo.owner,
+        activeRepo.repo,
+        typeof actionPayload.path === "string" ? actionPayload.path : ""
+      );
+      const list = files
+        .map((f) => `${f.type === "dir" ? "[dir]" : "[file]"} ${f.path}`)
+        .join("\n");
+      replyText = `${replyText ? `${replyText}\n\n` : ""}**GitHub Files (${activeRepo.owner}/${activeRepo.repo}):**\n\`\`\`\n${list}\n\`\`\``;
+    } catch (err) {
+      replyText = `${replyText ? `${replyText}\n\n` : ""}GitHub read failed: ${err instanceof Error ? err.message : "Error"}`;
+    }
+  } else if (
+    actionPayload?.action === "github_read_file" &&
+    activeRepo &&
+    typeof actionPayload.path === "string"
+  ) {
+    try {
+      const file = await github.getRepoFile(
+        activeRepo.owner,
+        activeRepo.repo,
+        actionPayload.path
+      );
+      replyText = `${replyText ? `${replyText}\n\n` : ""}**GitHub File (${file.path}):**\n\`\`\`\n${file.content.slice(0, 2000)}\n\`\`\``;
+    } catch (err) {
+      replyText = `${replyText ? `${replyText}\n\n` : ""}GitHub file read failed: ${err instanceof Error ? err.message : "Error"}`;
+    }
+  } else if (
+    actionPayload?.action === "github_commit_file" &&
+    activeRepo &&
+    typeof actionPayload.path === "string"
+  ) {
+    try {
+      const branch =
+        typeof actionPayload.branch === "string" && actionPayload.branch.trim()
+          ? actionPayload.branch.trim()
+          : "devpilot/ai-update";
+      const committed = await github.commitFile({
+        owner: activeRepo.owner,
+        repo: activeRepo.repo,
+        branch,
+        filePath: actionPayload.path,
+        content:
+          typeof actionPayload.content === "string" ? actionPayload.content : "",
+        message:
+          typeof actionPayload.message === "string"
+            ? actionPayload.message
+            : `DevPilot AI update: ${actionPayload.path}`,
+      });
+      replyText = `${replyText ? `${replyText}\n\n` : ""}Committed **${committed.path}** to GitHub branch \`${committed.branch}\` (${committed.commitSha?.slice(0, 7)}).`;
+    } catch (err) {
+      replyText = `${replyText ? `${replyText}\n\n` : ""}GitHub commit failed: ${err instanceof Error ? err.message : "Add a GitHub Token on /github to commit changes."}`;
+    }
+  } else if (
     actionPayload?.action === "plan_tasks" ||
     (!llmRes.usedExternalModel && !replyText)
   ) {
@@ -561,22 +626,70 @@ app.post("/api/approvals/:id/decide", async (req, res) => {
     status: parsed.data.decision === "Approved" ? "Success" : "Blocked",
   });
 
-  // Immediately execute pending DevBridge tool upon approval in dashboard!
+  // Immediately execute pending DevBridge tool or Deployment Hook upon approval in dashboard!
   let executionResult: { ok: boolean; result?: unknown; error?: string } | null = null;
   if (parsed.data.decision === "Approved" && existing.pendingPayload) {
     const p = existing.pendingPayload;
-    executionResult = await toolManager.executeDevBridgeTool({
-      userId: existing.userId,
-      projectId: existing.projectId,
-      taskId: existing.taskId,
-      agentName: existing.requestedByAgent,
-      toolName: p.toolName,
-      category: p.category,
-      args: p.args,
-      targetPath: p.targetPath,
-      command: p.command,
-      approvalId: existing.id,
-    });
+    if (p.category === "deploy_production") {
+      const deployCfg = await store.getAppSetting<{
+        provider?: string;
+        deployHookUrl?: string;
+      }>("deployment_config");
+      const hookUrl = deployCfg?.deployHookUrl?.trim();
+      const targetProvider =
+        (typeof p.args.provider === "string" && p.args.provider) ||
+        deployCfg?.provider ||
+        "Render";
+
+      if (!hookUrl) {
+        executionResult = {
+          ok: false,
+          error: "No Deploy Hook URL configured. Add your Render or Vercel Deploy Hook URL on /deployment.",
+        };
+      } else {
+        try {
+          const hookResp = await fetch(hookUrl, { method: "POST" });
+          executionResult = {
+            ok: hookResp.ok,
+            result: { status: hookResp.status, provider: targetProvider },
+            error: hookResp.ok ? undefined : `Deploy hook returned HTTP ${hookResp.status}`,
+          };
+        } catch (err) {
+          executionResult = {
+            ok: false,
+            error: err instanceof Error ? err.message : "Deploy hook request failed.",
+          };
+        }
+      }
+
+      liveBus.emit("deployment_update", {
+        id: `DEP-${Date.now().toString(36).toUpperCase()}`,
+        projectId: existing.projectId,
+        provider: targetProvider,
+        environment: "Production",
+        status: executionResult.ok ? "Ready" : "Failed",
+        createdAt: new Date().toISOString(),
+        logs: [
+          `[Deployment Agent] Approved ${targetProvider} production deploy (${existing.id}).`,
+          executionResult.ok
+            ? `[${targetProvider}] Deploy hook triggered successfully.`
+            : `[${targetProvider}] ${executionResult.error}`,
+        ],
+      });
+    } else {
+      executionResult = await toolManager.executeDevBridgeTool({
+        userId: existing.userId,
+        projectId: existing.projectId,
+        taskId: existing.taskId,
+        agentName: existing.requestedByAgent,
+        toolName: p.toolName,
+        category: p.category,
+        args: p.args,
+        targetPath: p.targetPath,
+        command: p.command,
+        approvalId: existing.id,
+      });
+    }
     const linkedTask = await store.getTask(existing.taskId);
     if (linkedTask) {
       const nextTask = {
@@ -876,6 +989,62 @@ app.post("/api/deployments/prepare", async (req, res) => {
   res.json(result);
 });
 
+app.get("/api/config/deployment", async (_req, res) => {
+  const cfg = await store.getAppSetting<{
+    provider?: string;
+    deployHookUrl?: string;
+    projectUrl?: string;
+  }>("deployment_config");
+  res.json({
+    configured: Boolean(cfg?.deployHookUrl),
+    provider: cfg?.provider || "Render",
+    projectUrl: cfg?.projectUrl || "",
+    hasHook: Boolean(cfg?.deployHookUrl),
+  });
+});
+
+app.post("/api/config/deployment", async (req, res) => {
+  const parsed = z
+    .object({
+      provider: z.enum(["Render", "Vercel", "Netlify", "Railway", "Custom"]).default("Render"),
+      deployHookUrl: z.string().url(),
+      projectUrl: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  await store.saveAppSetting("deployment_config", {
+    provider: parsed.data.provider,
+    deployHookUrl: parsed.data.deployHookUrl.trim(),
+    projectUrl: parsed.data.projectUrl?.trim() || "",
+  });
+  await runLog.record({
+    userId: "user-local",
+    projectId: "proj-default",
+    projectName: "DevPilot System",
+    agentName: "Deployment and DevOps Agent",
+    toolName: "devpilot_configure_deployment",
+    actionSummary: `Configured ${parsed.data.provider} Deploy Hook from dashboard`,
+    inputSummary: `provider=${parsed.data.provider}, hook=[REDACTED]`,
+    resultSummary: "Deployment hook ready",
+    approvedByUser: true,
+    status: "Success",
+  });
+  res.json({
+    configured: true,
+    provider: parsed.data.provider,
+    projectUrl: parsed.data.projectUrl?.trim() || "",
+    hasHook: true,
+  });
+});
+
+app.delete("/api/config/deployment", async (_req, res) => {
+  await store.deleteAppSetting("deployment_config");
+  res.json({ configured: false, provider: "Render", projectUrl: "", hasHook: false });
+});
+
 // GitHub Read-Only Overview
 app.get("/api/github/repos", async (_req, res) => {
   if (!github.isConfigured()) {
@@ -1057,6 +1226,74 @@ app.delete("/api/config/devbridge", async (_req, res) => {
   res.json(status);
 });
 
+// Optional Dashboard GitHub Configuration (.env remains optional)
+app.get("/api/config/github", (_req, res) => {
+  res.json(github.getStatus());
+});
+
+app.post("/api/config/github", async (req, res) => {
+  const parsed = z
+    .object({
+      repoUrl: z.string().optional(),
+      token: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+
+  github.setRuntimeConfig({
+    repoUrl: parsed.data.repoUrl,
+    token: parsed.data.token,
+  });
+  const status = github.getStatus();
+  await store.saveAppSetting("github_config", {
+    repoUrl: status.repoUrl,
+    token: parsed.data.token?.trim() || null,
+  });
+
+  let overview: unknown = undefined;
+  if (status.parsedRepo) {
+    try {
+      overview = await github.getRepositoryOverview(
+        status.parsedRepo.owner,
+        status.parsedRepo.repo
+      );
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? `GitHub repo error: ${err.message}`
+            : "Could not access GitHub repository.",
+        status,
+      });
+      return;
+    }
+  }
+
+  await runLog.record({
+    userId: "user-local",
+    projectId: "proj-default",
+    projectName: "DevPilot System",
+    agentName: "GitHub Agent",
+    toolName: "devpilot_connect_github",
+    actionSummary: `Connected GitHub (${status.repoUrl || "token"}) from dashboard`,
+    inputSummary: `repo=${status.repoUrl || "account"}, token=${status.hasToken ? "[REDACTED]" : "none"}`,
+    resultSummary: "GitHub integration active",
+    approvedByUser: true,
+    status: "Success",
+  });
+
+  res.json({ status, overview });
+});
+
+app.delete("/api/config/github", async (_req, res) => {
+  await store.deleteAppSetting("github_config");
+  github.clearRuntimeConfig();
+  res.json(github.getStatus());
+});
+
 // Optional Dashboard Neon PostgreSQL Configuration (.env remains optional)
 app.get("/api/config/database", async (_req, res) => {
   const health = await store.checkDatabaseHealth();
@@ -1167,16 +1404,18 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
 }
 
 app.get("/api/github/overview", async (req, res) => {
-  if (!github.isConfigured()) {
-    res.status(503).json({
-      error: "GITHUB_TOKEN is not configured in backend environment.",
-    });
-    return;
-  }
-  const owner = typeof req.query.owner === "string" ? req.query.owner : "";
-  const repo = typeof req.query.repo === "string" ? req.query.repo : "";
+  const repoUrlParam = typeof req.query.repoUrl === "string" ? req.query.repoUrl : "";
+  const parsedFromUrl = parseGitHubRepoUrl(repoUrlParam) || github.getStatus().parsedRepo;
+  const owner =
+    (typeof req.query.owner === "string" && req.query.owner) ||
+    parsedFromUrl?.owner ||
+    "";
+  const repo =
+    (typeof req.query.repo === "string" && req.query.repo) ||
+    parsedFromUrl?.repo ||
+    "";
   if (!owner || !repo) {
-    res.status(400).json({ error: "owner and repo query parameters are required." });
+    res.status(400).json({ error: "Provide a GitHub repo URL or owner & repo." });
     return;
   }
   try {
@@ -1185,6 +1424,118 @@ app.get("/api/github/overview", async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : "GitHub overview failed.",
+    });
+  }
+});
+
+app.get("/api/github/files", async (req, res) => {
+  const repoUrlParam = typeof req.query.repoUrl === "string" ? req.query.repoUrl : "";
+  const parsed = parseGitHubRepoUrl(repoUrlParam) || github.getStatus().parsedRepo;
+  if (!parsed) {
+    res.status(400).json({ error: "Connect a GitHub repository URL first." });
+    return;
+  }
+  const dirPath = typeof req.query.path === "string" ? req.query.path : "";
+  const ref = typeof req.query.ref === "string" ? req.query.ref : undefined;
+  try {
+    const files = await github.listRepoFiles(parsed.owner, parsed.repo, dirPath, ref);
+    res.json({ files });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : "Failed to list GitHub files.",
+    });
+  }
+});
+
+app.get("/api/github/file", async (req, res) => {
+  const repoUrlParam = typeof req.query.repoUrl === "string" ? req.query.repoUrl : "";
+  const parsed = parseGitHubRepoUrl(repoUrlParam) || github.getStatus().parsedRepo;
+  const filePath = typeof req.query.path === "string" ? req.query.path : "";
+  const ref = typeof req.query.ref === "string" ? req.query.ref : undefined;
+  if (!parsed || !filePath) {
+    res.status(400).json({ error: "Repository URL and file path are required." });
+    return;
+  }
+  try {
+    const file = await github.getRepoFile(parsed.owner, parsed.repo, filePath, ref);
+    res.json(file);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : "Failed to read GitHub file.",
+    });
+  }
+});
+
+app.post("/api/github/commit", async (req, res) => {
+  const parsedBody = z
+    .object({
+      repoUrl: z.string().optional(),
+      branch: z.string().min(2).default("devpilot/update"),
+      path: z.string().min(1),
+      content: z.string(),
+      message: z.string().min(2).default("Update file via DevPilot"),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsedBody.success) {
+    res.status(400).json({ error: parsedBody.error.flatten() });
+    return;
+  }
+  const parsedRepo =
+    parseGitHubRepoUrl(parsedBody.data.repoUrl) || github.getStatus().parsedRepo;
+  if (!parsedRepo) {
+    res.status(400).json({ error: "Connect a GitHub repository URL first." });
+    return;
+  }
+  try {
+    const result = await github.commitFile({
+      owner: parsedRepo.owner,
+      repo: parsedRepo.repo,
+      branch: parsedBody.data.branch,
+      filePath: parsedBody.data.path,
+      content: parsedBody.data.content,
+      message: parsedBody.data.message,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "GitHub commit failed.",
+    });
+  }
+});
+
+app.post("/api/github/pr", async (req, res) => {
+  const parsedBody = z
+    .object({
+      repoUrl: z.string().optional(),
+      title: z.string().min(2),
+      head: z.string().min(2),
+      base: z.string().optional(),
+      body: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsedBody.success) {
+    res.status(400).json({ error: parsedBody.error.flatten() });
+    return;
+  }
+  const parsedRepo =
+    parseGitHubRepoUrl(parsedBody.data.repoUrl) || github.getStatus().parsedRepo;
+  if (!parsedRepo) {
+    res.status(400).json({ error: "Connect a GitHub repository URL first." });
+    return;
+  }
+  try {
+    const pr = await github.createPullRequest({
+      owner: parsedRepo.owner,
+      repo: parsedRepo.repo,
+      title: parsedBody.data.title,
+      head: parsedBody.data.head,
+      base: parsedBody.data.base,
+      body: parsedBody.data.body,
+    });
+    res.json(pr);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Pull request creation failed.",
     });
   }
 });
@@ -1240,6 +1591,17 @@ if (require.main === module) {
         console.log(
           `DevBridge env connect: connected=${s.connected} tools=${s.availableTools.length}`
         );
+      }
+
+      const savedGithub = await store.getAppSetting<{
+        repoUrl?: string;
+        token?: string | null;
+      }>("github_config");
+      if (savedGithub?.repoUrl || savedGithub?.token) {
+        github.setRuntimeConfig({
+          repoUrl: savedGithub.repoUrl,
+          token: savedGithub.token ?? undefined,
+        });
       }
     })
     .catch((err) => console.error("Startup migration error:", err));

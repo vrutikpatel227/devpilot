@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 
 export interface LiveAgentActivity {
+  seq?: number;
   agentId: string;
   agentName: string;
   role: string;

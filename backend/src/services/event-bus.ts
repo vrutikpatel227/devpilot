@@ -1,6 +1,7 @@
 import { Response } from "express";
 
 export interface LiveAgentActivity {
+  seq?: number;
   agentId: string;
   agentName: string;
   role: string;
@@ -31,6 +32,7 @@ class LiveEventBus {
   private clients = new Set<Response>();
   private agentStates = new Map<string, LiveAgentActivity>();
   private recentEvents: LiveEvent[] = [];
+  private seqCounter = 0;
 
   addClient(res: Response) {
     this.clients.add(res);
@@ -60,9 +62,12 @@ class LiveEventBus {
     }
   }
 
-  setAgentActivity(activity: Omit<LiveAgentActivity, "updatedAt">) {
+  setAgentActivity(activity: Omit<LiveAgentActivity, "updatedAt" | "seq">) {
+    const existing = this.agentStates.get(activity.agentId);
+    const seq = existing?.seq ?? ++this.seqCounter;
     const full: LiveAgentActivity = {
       ...activity,
+      seq,
       updatedAt: new Date().toISOString(),
     };
     this.agentStates.set(activity.agentId, full);

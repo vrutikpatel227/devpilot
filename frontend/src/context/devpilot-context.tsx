@@ -476,19 +476,31 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function decideApproval(id: string, decision: "Approved" | "Rejected") {
-    const res = await apiFetch<{ approval: ApprovalRequest }>(
-      `/api/approvals/${id}/decide`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision }),
-      }
-    );
-    setApprovals((prev) => prev.map((a) => (a.id === id ? res.approval : a)));
-    pushToast({
-      title: `SafeGuard ${decision}`,
-      description: res.approval.title,
-      variant: decision === "Approved" ? "success" : "warning",
+    const res = await apiFetch<{
+      approval: ApprovalRequest;
+      executionResult?: { ok: boolean; error?: string } | null;
+    }>(`/api/approvals/${id}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
     });
+    setApprovals((prev) => prev.map((a) => (a.id === id ? res.approval : a)));
+    if (decision === "Approved" && res.executionResult) {
+      pushToast({
+        title: res.executionResult.ok
+          ? "Approved & Executed via DevBridge"
+          : "Approved, but execution failed",
+        description: res.executionResult.ok
+          ? res.approval.title
+          : res.executionResult.error,
+        variant: res.executionResult.ok ? "success" : "error",
+      });
+    } else {
+      pushToast({
+        title: `SafeGuard ${decision}`,
+        description: res.approval.title,
+        variant: decision === "Approved" ? "success" : "warning",
+      });
+    }
     await refreshData();
   }
 

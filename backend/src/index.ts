@@ -322,6 +322,8 @@ app.post("/api/approvals/:id/decide", async (req, res) => {
     decidedAt: new Date().toISOString(),
   };
   await store.saveApproval(updated);
+  liveBus.emit("approval_update", updated);
+
   await runLog.record({
     userId: existing.userId,
     projectId: existing.projectId,
@@ -338,7 +340,49 @@ app.post("/api/approvals/:id/decide", async (req, res) => {
     approvedByUser: parsed.data.decision === "Approved",
     status: parsed.data.decision === "Approved" ? "Success" : "Blocked",
   });
-  res.json({ approval: updated });
+
+  // Immediately execute pending DevBridge tool upon approval in dashboard!
+  let executionResult: { ok: boolean; result?: unknown; error?: string } | null = null;
+  if (parsed.data.decision === "Approved" && existing.pendingPayload) {
+    const p = existing.pendingPayload;
+    executionResult = await toolManager.executeDevBridgeTool({
+      userId: existing.userId,
+      projectId: existing.projectId,
+      taskId: existing.taskId,
+      agentName: existing.requestedByAgent,
+      toolName: p.toolName,
+      category: p.category,
+      args: p.args,
+      targetPath: p.targetPath,
+      command: p.command,
+      approvalId: existing.id,
+    });
+    const linkedTask = await store.getTask(existing.taskId);
+    if (linkedTask) {
+      const nextTask = {
+        ...linkedTask,
+        status: (executionResult.ok ? "Completed" : "Failed") as "Completed" | "Failed",
+        completionTime: new Date().toISOString(),
+        output: executionResult.ok ? "Executed via DevBridge after approval." : undefined,
+        errorDetails: executionResult.ok ? undefined : executionResult.error,
+      };
+      await store.saveTask(nextTask);
+      liveBus.emit("task_update", nextTask);
+    }
+  } else if (parsed.data.decision === "Rejected") {
+    const linkedTask = await store.getTask(existing.taskId);
+    if (linkedTask) {
+      const nextTask = {
+        ...linkedTask,
+        status: "Cancelled" as const,
+        completionTime: new Date().toISOString(),
+      };
+      await store.saveTask(nextTask);
+      liveBus.emit("task_update", nextTask);
+    }
+  }
+
+  res.json({ approval: updated, executionResult });
 });
 
 // Audit Log & DevBridge

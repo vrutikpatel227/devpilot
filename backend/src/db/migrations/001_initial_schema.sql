@@ -196,6 +196,7 @@ ALTER TABLE approvals ADD COLUMN IF NOT EXISTS command_or_diff_preview text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS requested_by_agent text NOT NULL DEFAULT 'DevPilot Agent';
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS requested_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS pending_payload jsonb;
 
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS action_summary text NOT NULL DEFAULT '';
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS secrets_masked boolean NOT NULL DEFAULT true;

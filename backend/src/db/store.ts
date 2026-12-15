@@ -432,6 +432,7 @@ export class DataStore {
                 a.affected_resources AS "affectedResources", a.why_required AS "whyRequired",
                 a.potential_consequences AS "potentialConsequences", a.command_or_diff_preview AS "commandOrDiffPreview",
                 a.requested_by_agent AS "requestedByAgent", a.status, a.consumed,
+                a.pending_payload AS "pendingPayload",
                 a.requested_at::text AS "requestedAt", a.approved_at::text AS "decidedAt"
          FROM approvals a LEFT JOIN projects p ON p.id = a.project_id
          ${where} ORDER BY a.requested_at DESC`,
@@ -453,6 +454,7 @@ export class DataStore {
                 a.affected_resources AS "affectedResources", a.why_required AS "whyRequired",
                 a.potential_consequences AS "potentialConsequences", a.command_or_diff_preview AS "commandOrDiffPreview",
                 a.requested_by_agent AS "requestedByAgent", a.status, a.consumed,
+                a.pending_payload AS "pendingPayload",
                 a.requested_at::text AS "requestedAt", a.approved_at::text AS "decidedAt"
          FROM approvals a LEFT JOIN projects p ON p.id = a.project_id
          WHERE a.id = $1 LIMIT 1`,
@@ -466,8 +468,8 @@ export class DataStore {
   async saveApproval(approval: ApprovalRecord): Promise<ApprovalRecord> {
     if (this.pool) {
       await this.pool.query(
-        `INSERT INTO approvals (id, task_id, project_id, user_id, action_type, title, what_will_happen, affected_resources, why_required, potential_consequences, command_or_diff_preview, requested_by_agent, status, consumed, requested_at, approved_at)
-         VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+        `INSERT INTO approvals (id, task_id, project_id, user_id, action_type, title, what_will_happen, affected_resources, why_required, potential_consequences, command_or_diff_preview, requested_by_agent, status, consumed, pending_payload, requested_at, approved_at)
+         VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::timestamptz, $17::timestamptz)
          ON CONFLICT (id) DO UPDATE SET
            status = EXCLUDED.status, consumed = EXCLUDED.consumed, approved_at = EXCLUDED.approved_at`,
         [
@@ -485,6 +487,7 @@ export class DataStore {
           approval.requestedByAgent,
           approval.status,
           Boolean(approval.consumed),
+          approval.pendingPayload ? JSON.stringify(approval.pendingPayload) : null,
           approval.requestedAt,
           approval.decidedAt ?? null,
         ]

@@ -114,6 +114,13 @@ export interface ApprovalRecord {
   requestedAt: string;
   decidedAt?: string;
   consumed?: boolean;
+  pendingPayload?: {
+    toolName: string;
+    category: OperationCategory;
+    args: Record<string, unknown>;
+    targetPath?: string;
+    command?: string;
+  };
 }
 
 export interface AuditLogRecord {

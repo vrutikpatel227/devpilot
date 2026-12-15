@@ -149,6 +149,13 @@ export class ToolExecutionManager {
         requestedByAgent: params.agentName,
         status: "Pending",
         requestedAt: new Date().toISOString(),
+        pendingPayload: {
+          toolName: params.toolName,
+          category: params.category,
+          args: params.args,
+          targetPath: params.targetPath,
+          command: params.command,
+        },
       };
       await this.store.saveApproval(newApproval);
       liveBus.emit("approval_update", newApproval);

@@ -23,7 +23,8 @@ export interface LiveEvent {
     | "test_update"
     | "debug_update"
     | "deployment_update"
-    | "audit_log";
+    | "audit_log"
+    | "devbridge_updated";
   payload: unknown;
   timestamp: string;
 }

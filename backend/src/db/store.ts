@@ -28,6 +28,7 @@ export class DataStore {
   private auditLogs: AuditLogRecord[] = [];
   private memories: ProjectMemoryRecord[] = [];
   private mcpKeys = new Map<string, McpKeyRecord>();
+  private appSettings = new Map<string, Record<string, unknown>>();
 
   constructor() {
     if (env.DATABASE_URL) {
@@ -705,5 +706,60 @@ export class DataStore {
       if (k.keyHash === hash && !k.revokedAt) return k;
     }
     return undefined;
+  }
+
+  // ---------------- Runtime App Settings (Dashboard Config Persistence) ----------------
+  private async ensureAppSettingsTable(): Promise<void> {
+    if (!this.pool) return;
+    await this.pool.query(
+      `CREATE TABLE IF NOT EXISTS app_settings (
+        key text PRIMARY KEY,
+        value jsonb NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`
+    );
+  }
+
+  async saveAppSetting(key: string, value: Record<string, unknown>): Promise<void> {
+    this.appSettings.set(key, value);
+    if (this.pool) {
+      await this.ensureAppSettingsTable();
+      await this.pool.query(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ($1, $2::jsonb, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [key, JSON.stringify(value)]
+      );
+    }
+  }
+
+  async getAppSetting<T extends Record<string, unknown>>(key: string): Promise<T | null> {
+    if (this.pool) {
+      try {
+        await this.ensureAppSettingsTable();
+        const { rows } = await this.pool.query(
+          `SELECT value FROM app_settings WHERE key = $1 LIMIT 1`,
+          [key]
+        );
+        if (rows[0]?.value) {
+          return rows[0].value as T;
+        }
+      } catch {
+        // Fall through to in-memory cache
+      }
+    }
+    return (this.appSettings.get(key) as T | undefined) ?? null;
+  }
+
+  async deleteAppSetting(key: string): Promise<void> {
+    this.appSettings.delete(key);
+    if (this.pool) {
+      try {
+        await this.ensureAppSettingsTable();
+        await this.pool.query(`DELETE FROM app_settings WHERE key = $1`, [key]);
+      } catch {
+        // Ignore if table doesn't exist yet
+      }
+    }
   }
 }

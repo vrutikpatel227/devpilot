@@ -7,8 +7,10 @@ import {
   Copy,
   Database,
   KeyRound,
+  Link2,
   PlugZap,
   Plus,
+  RefreshCw,
   Save,
   Server,
   Trash2,
@@ -18,11 +20,37 @@ import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
 import { API_BASE_URL, apiFetch } from "@/lib/api";
 
-const DEFAULT_MODELS = {
+type ProviderId =
+  | "openrouter"
+  | "groq"
+  | "mistral"
+  | "together"
+  | "deepseek"
+  | "custom"
+  | "openai"
+  | "anthropic"
+  | "gemini";
+
+const DEFAULT_MODELS: Record<ProviderId, string> = {
+  openrouter: "meta-llama/llama-3.3-70b-instruct:free",
+  groq: "llama-3.3-70b-versatile",
+  mistral: "mistral-small-latest",
+  together: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+  deepseek: "deepseek-chat",
+  custom: "llama3.1",
   openai: "gpt-4o",
   anthropic: "claude-3-7-sonnet-latest",
   gemini: "gemini-2.5-flash",
 };
+
+interface DevBridgeStatusState {
+  connected: boolean;
+  configured: boolean;
+  source: "dashboard" | "env" | "none";
+  url: string;
+  availableTools: string[];
+  error?: string;
+}
 
 export default function ConnectAIPage() {
   const { backendHealth, pushToast } = useDevPilot();
@@ -34,14 +62,22 @@ export default function ConnectAIPage() {
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [generatingKey, setGeneratingKey] = useState(false);
 
-  // Option 2: Direct Dashboard AI API Key Config (.env optional)
-  const [provider, setProvider] = useState<"openai" | "anthropic" | "gemini">("openai");
-  const [model, setModel] = useState(DEFAULT_MODELS.openai);
+  // Option 2: Direct Dashboard DevBridge MCP Connection (.env optional)
+  const [bridgeUrl, setBridgeUrl] = useState("");
+  const [bridgeToken, setBridgeToken] = useState("");
+  const [savingBridge, setSavingBridge] = useState(false);
+  const [bridgeStatus, setBridgeStatus] = useState<DevBridgeStatusState | null>(null);
+
+  // Option 3: Direct Dashboard AI API Key Config (.env optional)
+  const [provider, setProvider] = useState<ProviderId>("openrouter");
+  const [model, setModel] = useState(DEFAULT_MODELS.openrouter);
+  const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [savingLlm, setSavingLlm] = useState(false);
   const [llmStatus, setLlmStatus] = useState<{
     provider: string;
     model: string;
+    baseUrl?: string;
     configured: boolean;
     source?: string;
   } | null>(null);
@@ -59,9 +95,13 @@ export default function ConnectAIPage() {
 
   useEffect(() => {
     if (!backendHealth?.ok) return;
+    apiFetch<DevBridgeStatusState>("/api/config/devbridge")
+      .then((b) => setBridgeStatus(b))
+      .catch(() => {});
     apiFetch<{
       provider: string;
       model: string;
+      baseUrl?: string;
       configured: boolean;
       source?: string;
     }>("/api/config/llm")
@@ -109,6 +149,78 @@ export default function ConnectAIPage() {
     }
   }
 
+  async function handleSaveBridge(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bridgeUrl.trim()) return;
+    setSavingBridge(true);
+    try {
+      const status = await apiFetch<DevBridgeStatusState>("/api/config/devbridge", {
+        method: "POST",
+        body: JSON.stringify({
+          url: bridgeUrl.trim(),
+          token: bridgeToken.trim() || undefined,
+        }),
+      });
+      setBridgeStatus(status);
+      if (status.connected) {
+        setBridgeUrl("");
+        setBridgeToken("");
+        pushToast({
+          title: "DevBridge MCP Connected",
+          description: `${status.availableTools.length} workspace tools ready.`,
+          variant: "success",
+        });
+      } else {
+        pushToast({
+          title: "DevBridge saved, waiting for connection",
+          description: status.error || "Check DevBridge URL.",
+          variant: "warning",
+        });
+      }
+    } catch (err) {
+      pushToast({
+        title: "Failed to connect DevBridge",
+        description: err instanceof Error ? err.message : "Invalid DevBridge URL.",
+        variant: "error",
+      });
+    } finally {
+      setSavingBridge(false);
+    }
+  }
+
+  async function handleReconnectBridge() {
+    setSavingBridge(true);
+    try {
+      const status = await apiFetch<DevBridgeStatusState>("/api/devbridge/connect", {
+        method: "POST",
+      });
+      setBridgeStatus(status);
+      pushToast({
+        title: status.connected ? "DevBridge Reconnected" : "DevBridge Offline",
+        description: status.connected
+          ? `${status.availableTools.length} tools synced.`
+          : status.error,
+        variant: status.connected ? "success" : "warning",
+      });
+    } catch {
+      pushToast({ title: "Reconnect failed", variant: "error" });
+    } finally {
+      setSavingBridge(false);
+    }
+  }
+
+  async function handleClearBridge() {
+    try {
+      const status = await apiFetch<DevBridgeStatusState>("/api/config/devbridge", {
+        method: "DELETE",
+      });
+      setBridgeStatus(status);
+      pushToast({ title: "Dashboard DevBridge URL cleared", variant: "info" });
+    } catch {
+      pushToast({ title: "Failed to clear DevBridge config", variant: "error" });
+    }
+  }
+
   async function handleSaveLlm(e: React.FormEvent) {
     e.preventDefault();
     if (!apiKey.trim()) return;
@@ -117,11 +229,17 @@ export default function ConnectAIPage() {
       const status = await apiFetch<{
         provider: string;
         model: string;
+        baseUrl?: string;
         configured: boolean;
         source?: string;
       }>("/api/config/llm", {
         method: "POST",
-        body: JSON.stringify({ provider, model, apiKey: apiKey.trim() }),
+        body: JSON.stringify({
+          provider,
+          model: model.trim(),
+          apiKey: apiKey.trim(),
+          baseUrl: provider === "custom" && baseUrl.trim() ? baseUrl.trim() : undefined,
+        }),
       });
       setLlmStatus(status);
       setApiKey("");
@@ -402,7 +520,122 @@ Authentication: No authentication`}
         </div>
       </Card>
 
-      {/* OPTION 2: Direct Dashboard AI Provider Config (.env optional) */}
+      {/* OPTION 2: Direct Dashboard DevBridge MCP Connection (.env optional) */}
+      <Card className="mb-8 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/15 text-accent">
+              <Link2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold">
+                Option 2: Connect DevBridge MCP Directly from Dashboard
+              </h2>
+              <p className="text-xs text-secondary">
+                Paste your DevBridge MCP URL here to link DevPilot with your local workspace tools — no .env needed (.env remains optional fallback).
+              </p>
+            </div>
+          </div>
+          {bridgeStatus?.connected ? (
+            <Badge variant="success" dot>
+              Connected ({bridgeStatus.availableTools.length} tools • {bridgeStatus.source})
+            </Badge>
+          ) : bridgeStatus?.configured ? (
+            <Badge variant="warning" dot>
+              Saved ({bridgeStatus.source}) — Offline
+            </Badge>
+          ) : (
+            <Badge variant="outline">Not Connected</Badge>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveBridge} className="grid gap-3 md:grid-cols-3">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-secondary">
+              DevBridge MCP URL
+            </label>
+            <input
+              type="url"
+              required
+              value={bridgeUrl}
+              onChange={(e) => setBridgeUrl(e.target.value)}
+              placeholder="https://devbridge-mcp.onrender.com/mcp/c/dbk_..."
+              className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-secondary">
+              Bearer Token (Optional)
+            </label>
+            <input
+              type="password"
+              value={bridgeToken}
+              onChange={(e) => setBridgeToken(e.target.value)}
+              placeholder="Leave blank if key is in URL"
+              className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 md:col-span-3 pt-1">
+            <Button type="submit" size="sm" loading={savingBridge}>
+              <Save className="h-3.5 w-3.5" />
+              Save &amp; Connect DevBridge
+            </Button>
+            {bridgeStatus?.configured && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={savingBridge}
+                onClick={handleReconnectBridge}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Reconnect
+              </Button>
+            )}
+            {bridgeStatus?.source === "dashboard" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                onClick={handleClearBridge}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Disconnect
+              </Button>
+            )}
+          </div>
+        </form>
+
+        {bridgeStatus?.configured && (
+          <div className="rounded-lg border border-border-subtle bg-secondary-bg p-3 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-foreground">{bridgeStatus.url}</span>
+              <span className="text-muted">Source: {bridgeStatus.source}</span>
+            </div>
+            {bridgeStatus.error && (
+              <p className="text-warning">{bridgeStatus.error}</p>
+            )}
+            {bridgeStatus.availableTools.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {bridgeStatus.availableTools.slice(0, 12).map((t) => (
+                  <Badge key={t} variant="outline">
+                    {t}
+                  </Badge>
+                ))}
+                {bridgeStatus.availableTools.length > 12 && (
+                  <Badge variant="outline">
+                    +{bridgeStatus.availableTools.length - 12} more
+                  </Badge>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {/* OPTION 3: Direct Dashboard AI Provider Config (Free & Paid, .env optional) */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
           <div className="flex items-center gap-2.5">
@@ -411,10 +644,10 @@ Authentication: No authentication`}
             </div>
             <div>
               <h2 className="text-base font-semibold">
-                Option 2 (Optional): Connect AI Model Directly from Dashboard
+                Option 3 (Optional): Connect AI Model (Free &amp; Paid Providers)
               </h2>
               <p className="text-xs text-secondary">
-                Save your OpenAI, Anthropic, or Gemini API key directly here — no .env file needed.
+                Connect OpenRouter, Groq, Mistral, Together AI (free tiers), DeepSeek, OpenAI, Anthropic, Gemini, or any custom OpenAI-compatible URL — no .env needed.
               </p>
             </div>
           </div>
@@ -435,15 +668,25 @@ Authentication: No authentication`}
             <select
               value={provider}
               onChange={(e) => {
-                const p = e.target.value as "openai" | "anthropic" | "gemini";
+                const p = e.target.value as ProviderId;
                 setProvider(p);
                 setModel(DEFAULT_MODELS[p]);
               }}
               className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-foreground"
             >
-              <option value="openai">OpenAI (GPT)</option>
-              <option value="anthropic">Anthropic (Claude)</option>
-              <option value="gemini">Google (Gemini)</option>
+              <optgroup label="Free Tier &amp; Open Providers">
+                <option value="openrouter">OpenRouter (Free Models)</option>
+                <option value="groq">Groq (Free Fast Tier)</option>
+                <option value="mistral">Mistral AI (Free Tier)</option>
+                <option value="together">Together AI (Free Models)</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="custom">Custom OpenAI-Compatible URL</option>
+              </optgroup>
+              <optgroup label="Major Providers">
+                <option value="openai">OpenAI (GPT)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="gemini">Google (Gemini)</option>
+              </optgroup>
             </select>
           </div>
 
@@ -472,6 +715,22 @@ Authentication: No authentication`}
               className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground"
             />
           </div>
+
+          {provider === "custom" && (
+            <div className="md:col-span-3">
+              <label className="mb-1 block text-xs font-medium text-secondary">
+                Custom Chat Completions Base URL
+              </label>
+              <input
+                type="url"
+                required
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://your-endpoint.example.com/v1/chat/completions"
+                className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground"
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 md:col-span-3 pt-1">
             <Button type="submit" size="sm" loading={savingLlm}>

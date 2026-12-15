@@ -736,9 +736,20 @@ app.get("/api/config/llm", (_req, res) => {
 app.post("/api/config/llm", async (req, res) => {
   const parsed = z
     .object({
-      provider: z.enum(["openai", "anthropic", "gemini"]),
+      provider: z.enum([
+        "openai",
+        "openrouter",
+        "groq",
+        "mistral",
+        "together",
+        "deepseek",
+        "custom",
+        "anthropic",
+        "gemini",
+      ]),
       model: z.string().min(1),
       apiKey: z.string().min(6),
+      baseUrl: z.string().url().optional(),
     })
     .safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -746,6 +757,12 @@ app.post("/api/config/llm", async (req, res) => {
     return;
   }
   llm.setRuntimeConfig(parsed.data);
+  await store.saveAppSetting("llm_config", {
+    provider: parsed.data.provider,
+    model: parsed.data.model,
+    apiKey: parsed.data.apiKey,
+    baseUrl: parsed.data.baseUrl ?? null,
+  });
   await runLog.record({
     userId: "user-local",
     projectId: "proj-default",
@@ -761,9 +778,62 @@ app.post("/api/config/llm", async (req, res) => {
   res.json(llm.getStatus());
 });
 
-app.delete("/api/config/llm", (_req, res) => {
+app.delete("/api/config/llm", async (_req, res) => {
   llm.clearRuntimeConfig();
+  await store.deleteAppSetting("llm_config");
   res.json(llm.getStatus());
+});
+
+// Optional Dashboard DevBridge MCP Configuration (.env remains optional)
+app.get("/api/config/devbridge", (_req, res) => {
+  res.json(devBridge.getStatus());
+});
+
+app.post("/api/config/devbridge", async (req, res) => {
+  const parsed = z
+    .object({
+      url: z.string().url(),
+      token: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+
+  const status = await devBridge.setRuntimeConfig(
+    parsed.data.url,
+    parsed.data.token
+  );
+  await store.saveAppSetting("devbridge_config", {
+    url: parsed.data.url.trim(),
+    token: parsed.data.token?.trim() || null,
+  });
+
+  await runLog.record({
+    userId: "user-local",
+    projectId: "proj-default",
+    projectName: "DevPilot System",
+    agentName: "DevBridge Client",
+    toolName: "devpilot_connect_devbridge",
+    actionSummary: `Configured DevBridge MCP from dashboard (${status.url})`,
+    inputSummary: "url=[MASKED]",
+    resultSummary: status.connected
+      ? `Connected (${status.availableTools.length} tools)`
+      : status.error || "Connection pending",
+    approvedByUser: true,
+    status: status.connected ? "Success" : "Blocked",
+  });
+
+  liveBus.emit("devbridge_updated", status);
+  res.json(status);
+});
+
+app.delete("/api/config/devbridge", async (_req, res) => {
+  await store.deleteAppSetting("devbridge_config");
+  const status = await devBridge.clearRuntimeConfig();
+  liveBus.emit("devbridge_updated", status);
+  res.json(status);
 });
 
 // Optional Dashboard Neon PostgreSQL Configuration (.env remains optional)
@@ -905,19 +975,53 @@ app.post("/mcp/:mcpKey", handleMcpRequest);
 if (require.main === module) {
   store
     .runInitialMigration()
-    .then((m) => console.log(`Startup migration: ${m.detail}`))
-    .catch((err) => console.error("Startup migration error:", err));
+    .then(async (m) => {
+      console.log(`Startup migration: ${m.detail}`);
 
-  if (env.DEVBRIDGE_MCP_URL) {
-    devBridge
-      .connect()
-      .then((s) =>
+      const savedLlm = await store.getAppSetting<{
+        provider:
+          | "openai"
+          | "openrouter"
+          | "groq"
+          | "mistral"
+          | "together"
+          | "deepseek"
+          | "custom"
+          | "anthropic"
+          | "gemini";
+        model: string;
+        apiKey: string;
+        baseUrl?: string | null;
+      }>("llm_config");
+      if (savedLlm?.apiKey && savedLlm?.provider && savedLlm?.model) {
+        llm.setRuntimeConfig({
+          provider: savedLlm.provider,
+          model: savedLlm.model,
+          apiKey: savedLlm.apiKey,
+          baseUrl: savedLlm.baseUrl ?? undefined,
+        });
+      }
+
+      const savedBridge = await store.getAppSetting<{
+        url: string;
+        token?: string | null;
+      }>("devbridge_config");
+      if (savedBridge?.url) {
+        const s = await devBridge.setRuntimeConfig(
+          savedBridge.url,
+          savedBridge.token ?? undefined
+        );
         console.log(
-          `DevBridge startup connect: connected=${s.connected} tools=${s.availableTools.length}`
-        )
-      )
-      .catch(() => {});
-  }
+          `DevBridge dashboard config connect: connected=${s.connected} tools=${s.availableTools.length}`
+        );
+      } else if (env.DEVBRIDGE_MCP_URL) {
+        const s = await devBridge.connect();
+        console.log(
+          `DevBridge env connect: connected=${s.connected} tools=${s.availableTools.length}`
+        );
+      }
+    })
+    .catch((err) => console.error("Startup migration error:", err));
 
   app.listen(env.PORT, () => {
     console.log(

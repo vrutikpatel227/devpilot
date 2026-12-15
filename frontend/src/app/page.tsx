@@ -556,7 +556,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <div className="bg-background/50 p-4 font-mono text-xs leading-6 lg:col-span-6">
+              <div className="overflow-x-auto bg-background/50 p-4 font-mono text-xs leading-6 lg:col-span-6">
                 <p className="text-error">- router.post(&quot;/stripe&quot;, express.json(), handleWebhook);</p>
                 <p className="text-success">+ router.post(</p>
                 <p className="text-success">+   &quot;/stripe&quot;,</p>

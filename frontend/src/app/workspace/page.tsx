@@ -136,7 +136,7 @@ export default function AgentWorkspacePage() {
 
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Main Conversation + Composer */}
-        <Card className="flex h-[680px] flex-col p-0 lg:col-span-8">
+        <Card className="flex min-h-[460px] h-[calc(100dvh-13rem)] flex-col p-0 sm:h-[680px] lg:col-span-8">
           <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
             <div className="flex items-center gap-2">
               <Bot className="h-4 w-4 text-ai" />

@@ -37,6 +37,17 @@ export interface LiveAgentActivity {
   outputSummary?: string;
 }
 
+export interface ChatSession {
+  id: string;
+  projectId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+const CHAT_STORAGE_KEY = "devpilot_chat_sessions_v1";
+
 export interface LiveEventItem {
   type: string;
   payload: unknown;
@@ -100,6 +111,12 @@ interface DevPilotContextValue {
   decideApproval: (id: string, decision: "Approved" | "Rejected") => Promise<void>;
   deleteApproval: (id: string) => Promise<void>;
   chatMessages: ChatMessage[];
+  chatSessions: ChatSession[];
+  activeChatId: string | null;
+  createNewChat: () => void;
+  selectChat: (id: string) => void;
+  deleteChat: (id: string) => void;
+  clearAllChats: () => void;
   sendChatMessage: (content: string) => Promise<void>;
   isOrchestrating: boolean;
   testSuites: TestSuite[];
@@ -134,7 +151,8 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   const [agents, setAgents] = useState<SpecialistAgent[]>([]);
   const [tasks, setTasks] = useState<DevTask[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [isOrchestrating, setIsOrchestrating] = useState(false);
   const [testSuites, setTestSuites] = useState<TestSuite[]>([]);
   const [errors, setErrors] = useState<ErrorReport[]>([]);
@@ -390,7 +408,7 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     setProjects([]);
     setTasks([]);
     setApprovals([]);
-    setChatMessages([]);
+    setActiveChatId(null);
     setAuditLogs([]);
     pushToast({ title: "Logged out", variant: "info" });
   }
@@ -512,9 +530,87 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     pushToast({ title: "Approval record deleted", variant: "warning" });
   }
 
+  // Load & persist chat sessions in localStorage
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ChatSession[];
+        if (Array.isArray(parsed)) {
+          setChatSessions(parsed);
+          if (parsed.length > 0) setActiveChatId(parsed[0].id);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatSessions));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [chatSessions]);
+
+  const activeSession =
+    chatSessions.find((s) => s.id === activeChatId) ?? null;
+  const chatMessages = activeSession?.messages ?? [];
+
+  function createNewChat() {
+    const newId = `chat-${Date.now()}`;
+    const session: ChatSession = {
+      id: newId,
+      projectId: activeProject.id,
+      title: "New Chat",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [],
+    };
+    setChatSessions((prev) => [session, ...prev]);
+    setActiveChatId(newId);
+  }
+
+  function selectChat(id: string) {
+    setActiveChatId(id);
+  }
+
+  function deleteChat(id: string) {
+    setChatSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (activeChatId === id) {
+        setActiveChatId(remaining[0]?.id ?? null);
+      }
+      return remaining;
+    });
+    pushToast({ title: "Chat deleted", variant: "info" });
+  }
+
+  function clearAllChats() {
+    setChatSessions((prev) => prev.filter((s) => s.projectId !== activeProject.id));
+    setActiveChatId(null);
+    pushToast({ title: "Project chats cleared", variant: "info" });
+  }
+
   async function sendChatMessage(content: string) {
     const trimmed = content.trim();
     if (!trimmed || isOrchestrating) return;
+
+    let sessionId = activeChatId;
+    if (!sessionId || !chatSessions.some((s) => s.id === sessionId)) {
+      sessionId = `chat-${Date.now()}`;
+      const newSession: ChatSession = {
+        id: sessionId,
+        projectId: activeProject.id,
+        title: trimmed.slice(0, 38),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: [],
+      };
+      setChatSessions((prev) => [newSession, ...prev]);
+      setActiveChatId(sessionId);
+    }
 
     const userMsg: ChatMessage = {
       id: `msg-${Date.now()}`,
@@ -523,42 +619,82 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
       content: trimmed,
       timestamp: new Date().toISOString(),
     };
-    setChatMessages((prev) => [...prev, userMsg]);
+
+    const currentHistory = (
+      chatSessions.find((s) => s.id === sessionId)?.messages ?? []
+    )
+      .slice(-6)
+      .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.content }));
+
+    setChatSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              title: s.messages.length === 0 ? trimmed.slice(0, 38) : s.title,
+              updatedAt: new Date().toISOString(),
+              messages: [...s.messages, userMsg],
+            }
+          : s
+      )
+    );
     setIsOrchestrating(true);
 
     try {
       const res = await apiFetch<{
+        reply: string;
         usedExternalLLM: boolean;
-        llmNote?: string;
-        tasks: DevTask[];
-      }>("/api/orchestrator/plan", {
+        provider?: string;
+        model?: string;
+        approval?: ApprovalRequest;
+        tasks?: DevTask[];
+      }>("/api/workspace/chat", {
         method: "POST",
         body: JSON.stringify({
           projectId: activeProject.id,
-          request: trimmed,
+          message: trimmed,
+          history: currentHistory,
         }),
       });
-      setTasks((prev) => [...res.tasks, ...prev]);
+
+      if (res.tasks && res.tasks.length > 0) {
+        setTasks((prev) => [...res.tasks!, ...prev]);
+      }
+      if (res.approval) {
+        setApprovals((prev) =>
+          prev.some((a) => a.id === res.approval!.id) ? prev : [res.approval!, ...prev]
+        );
+      }
+
       const reply: ChatMessage = {
         id: `msg-${Date.now() + 1}`,
         projectId: activeProject.id,
         role: "orchestrator",
-        content: res.usedExternalLLM
-          ? res.llmNote || `Planned ${res.tasks.length} task(s).`
-          : `**DevPilot Orchestrator Plan** for **${activeProject.name}** (${res.llmNote ?? "local intent routing"}):`,
+        content: res.reply,
         timestamp: new Date().toISOString(),
         isSimulated: false,
-        planSteps: res.tasks.map((t, idx) => ({
+        approvalId: res.approval?.id,
+        planSteps: res.tasks?.map((t, idx) => ({
           step: idx + 1,
           agent: t.assignedAgent,
           summary: t.title,
           status: t.status,
         })),
       };
-      setChatMessages((prev) => [...prev, reply]);
+      setChatSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                updatedAt: new Date().toISOString(),
+                messages: [...s.messages, reply],
+              }
+            : s
+        )
+      );
     } catch (err) {
       pushToast({
-        title: "Orchestrator request failed",
+        title: "Workspace chat failed",
         description: err instanceof Error ? err.message : "Check backend connection.",
         variant: "error",
       });
@@ -600,6 +736,12 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         decideApproval,
         deleteApproval,
         chatMessages,
+        chatSessions,
+        activeChatId,
+        createNewChat,
+        selectChat,
+        deleteChat,
+        clearAllChats,
         sendChatMessage,
         isOrchestrating,
         testSuites,

@@ -282,6 +282,226 @@ app.post("/api/orchestrator/plan", async (req, res) => {
   res.status(201).json(plan);
 });
 
+// ChatGPT-Grade AI Workspace Chat + Autonomous DevBridge Execution
+app.post("/api/workspace/chat", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      message: z.string().min(1),
+      history: z
+        .array(
+          z.object({
+            role: z.enum(["user", "orchestrator", "assistant"]),
+            content: z.string(),
+          })
+        )
+        .max(12)
+        .default([]),
+    })
+    .safeParse(req.body ?? {});
+
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+
+  let project = await store.getProject(parsed.data.projectId);
+  if (!project) {
+    const userProjects = await store.listProjects(claims.sub);
+    project = userProjects[0];
+  }
+  const projectId = project?.id ?? parsed.data.projectId;
+  const workspacePath = project?.workspacePath || "workspace";
+  const bridgeConnected = devBridge.getStatus().connected;
+
+  liveBus.setAgentActivity({
+    agentId: "orchestrator",
+    agentName: "DevPilot Core",
+    role: "AI Workspace Assistant",
+    status: "Working",
+    currentTask: parsed.data.message.slice(0, 80),
+    projectId,
+    startedAt: new Date().toISOString(),
+  });
+
+  const historyText = parsed.data.history
+    .slice(-6)
+    .map((h) => `${h.role === "user" ? "User" : "DevPilot"}: ${h.content}`)
+    .join("\n");
+
+  const systemPrompt = `You are DevPilot AI, an intelligent software development assistant inside the user's AI Workspace (just like ChatGPT + autonomous coding agents).
+Active Project: ${project?.name ?? "Default Workspace"} (${projectId})
+Workspace Path: ${workspacePath}
+DevBridge Local Execution Connected: ${bridgeConnected ? "YES" : "NO"}
+
+Respond clearly and helpfully to any question, coding request, or debugging task.
+ONLY if the user explicitly asks to perform an action on their project files or terminal, append ONE JSON block at the very end in \`\`\`json ... \`\`\` format:
+- Create/update a file: {"action":"write_file","path":"relative/file.ext","content":"...","reason":"short reason"}
+- Run terminal command: {"action":"run_command","command":"...","reason":"short reason"}
+- Read a file: {"action":"read_file","path":"relative/file.ext"}
+- List workspace files: {"action":"list_dir","path":"."}
+- Create multi-agent sprint plan: {"action":"plan_tasks","request":"..."}
+For normal questions or explanations, just reply directly in clear text/markdown without any JSON action block.`;
+
+  const userPrompt = historyText
+    ? `Recent conversation:\n${historyText}\n\nCurrent user message:\n${parsed.data.message}`
+    : parsed.data.message;
+
+  const llmRes = await llm.complete(systemPrompt, userPrompt);
+
+  let replyText = llmRes.text.trim();
+  let actionPayload: Record<string, unknown> | null = null;
+
+  // Extract optional JSON action block from LLM response
+  const jsonMatch = replyText.match(/```json\s*([\s\S]*?)```/i);
+  if (jsonMatch?.[1]) {
+    try {
+      actionPayload = JSON.parse(jsonMatch[1].trim()) as Record<string, unknown>;
+      replyText = replyText.replace(jsonMatch[0], "").trim();
+    } catch {
+      actionPayload = null;
+    }
+  }
+
+  // Deterministic fallback if no LLM key is configured or LLM didn't emit JSON for explicit file/command intent
+  const lower = parsed.data.message.toLowerCase();
+  if (!actionPayload) {
+    const fileMatch = parsed.data.message.match(
+      /(?:create|make|write)\s+(?:a\s+)?file\s+(?:named\s+)?["'`]?([a-zA-Z0-9_.\-\/\\]+)["'`]?(?:\s+(?:with\s+content|containing)\s+([\s\S]+))?/i
+    );
+    if (fileMatch?.[1]) {
+      actionPayload = {
+        action: "write_file",
+        path: fileMatch[1],
+        content: fileMatch[2]?.trim() || `// Created by DevPilot AI\n`,
+        reason: `User requested creating ${fileMatch[1]}`,
+      };
+    } else if (lower.startsWith("run ") || lower.includes("run command ")) {
+      const cmd = parsed.data.message
+        .replace(/^run\s+(?:command\s+)?/i, "")
+        .trim();
+      if (cmd) {
+        actionPayload = {
+          action: "run_command",
+          command: cmd,
+          reason: `User requested running command: ${cmd}`,
+        };
+      }
+    }
+  }
+
+  let createdApproval: unknown = undefined;
+  let createdTasks: unknown[] = [];
+
+  if (actionPayload?.action === "write_file" && typeof actionPayload.path === "string") {
+    const rawPath = actionPayload.path.trim();
+    const targetPath =
+      path.isAbsolute(rawPath) || !workspacePath || workspacePath === "workspace"
+        ? rawPath
+        : path.join(workspacePath, rawPath);
+    const content =
+      typeof actionPayload.content === "string"
+        ? actionPayload.content
+        : "";
+    const exec = await toolManager.executeDevBridgeTool({
+      userId: claims.sub,
+      projectId,
+      agentName: "DevPilot Workspace Agent",
+      toolName: "write_file",
+      category: "write_file",
+      targetPath,
+      args: { path: targetPath, content },
+    });
+    if (exec.approvalId) {
+      createdApproval = await store.getApproval(exec.approvalId);
+    }
+    if (!replyText) {
+      replyText = `Prepared file **${rawPath}** via SafeGuard. Click **Approve** below to write it via DevBridge.`;
+    }
+  } else if (
+    actionPayload?.action === "run_command" &&
+    typeof actionPayload.command === "string"
+  ) {
+    const exec = await toolManager.executeDevBridgeTool({
+      userId: claims.sub,
+      projectId,
+      agentName: "DevPilot Terminal Agent",
+      toolName: "run_command",
+      category: "run_command",
+      command: actionPayload.command,
+      args: {
+        command: actionPayload.command,
+        cwd: workspacePath,
+      },
+    });
+    if (exec.approvalId) {
+      createdApproval = await store.getApproval(exec.approvalId);
+    }
+    if (!replyText) {
+      replyText = `Command \`${actionPayload.command}\` is queued in SafeGuard. Click **Approve** to execute.`;
+    }
+  } else if (
+    (actionPayload?.action === "read_file" || actionPayload?.action === "list_dir") &&
+    bridgeConnected
+  ) {
+    const toolName = actionPayload.action === "read_file" ? "read_file" : "list_directory";
+    const rel = typeof actionPayload.path === "string" ? actionPayload.path : ".";
+    const targetPath =
+      path.isAbsolute(rel) || !workspacePath || workspacePath === "workspace"
+        ? rel
+        : path.join(workspacePath, rel);
+    const readRes = await devBridge.callTool(toolName, { path: targetPath });
+    if (readRes.ok && readRes.result) {
+      const snippet = JSON.stringify(readRes.result, null, 2).slice(0, 1800);
+      replyText = `${replyText ? `${replyText}\n\n` : ""}**Workspace Output (${rel}):**\n\`\`\`\n${snippet}\n\`\`\``;
+    } else {
+      replyText = `${replyText ? `${replyText}\n\n` : ""}Could not read \`${rel}\`: ${readRes.error ?? "DevBridge unavailable"}`;
+    }
+  } else if (
+    actionPayload?.action === "plan_tasks" ||
+    (!llmRes.usedExternalModel && !replyText)
+  ) {
+    const plan = await orchestrator.createPlan({
+      userId: claims.sub,
+      projectId,
+      request:
+        typeof actionPayload?.request === "string"
+          ? actionPayload.request
+          : parsed.data.message,
+    });
+    createdTasks = plan.tasks;
+    if (!replyText) {
+      replyText = llmRes.usedExternalModel
+        ? `Created **${plan.tasks.length}** specialist tasks for **${project?.name ?? "your project"}**.`
+        : llmRes.error
+        ? `(${llmRes.error}) — Created **${plan.tasks.length}** specialist tasks via local orchestrator:`
+        : `Created **${plan.tasks.length}** specialist tasks for **${project?.name ?? "your project"}**:`;
+    }
+  }
+
+  liveBus.setAgentActivity({
+    agentId: "orchestrator",
+    agentName: "DevPilot Core",
+    role: "AI Workspace Assistant",
+    status: createdApproval ? "Waiting Approval" : "Completed",
+    currentTask: parsed.data.message.slice(0, 80),
+    projectId,
+    startedAt: new Date().toISOString(),
+    outputSummary: replyText.slice(0, 140),
+  });
+
+  res.json({
+    reply: replyText,
+    usedExternalLLM: llmRes.usedExternalModel,
+    provider: llmRes.provider,
+    model: llmRes.model,
+    approval: createdApproval,
+    tasks: createdTasks,
+  });
+});
+
 // SafeGuard Approvals
 app.get("/api/approvals", async (req, res) => {
   const claims = requireAuth(req, res);

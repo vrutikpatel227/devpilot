@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
+import { DevPilotLogo } from "@/components/ui/devpilot-logo";
 import { OrchestrationHero } from "@/components/landing/orchestration-hero";
 import { useDevPilot } from "@/context/devpilot-context";
 
@@ -209,9 +210,7 @@ export default function LandingPage() {
       <header className="sticky top-0 z-30 border-b border-border-subtle bg-panel/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-fg font-bold">
-              <Cpu className="h-4 w-4" />
-            </div>
+            <DevPilotLogo size={28} />
             <span className="text-sm font-semibold tracking-tight">DevPilot</span>
           </Link>
 

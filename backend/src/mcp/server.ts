@@ -5,6 +5,7 @@ import { DevPilotOrchestrator } from "../agents/orchestrator";
 import { ToolExecutionManager } from "../services/tool-manager";
 import { GitHubService } from "../services/github-service";
 import { RunLogService } from "../services/runlog";
+import { liveBus } from "../services/event-bus";
 
 function textResult(data: unknown) {
   return {
@@ -119,6 +120,92 @@ export function createDevPilotMcpServer(deps: {
   );
 
   register(
+    "devpilot_open_project",
+    "Open or register a local workspace folder (e.g. on Desktop) as the active DevPilot project.",
+    {
+      name: z.string().min(1),
+      workspacePath: z.string().min(1),
+      framework: z.string().optional(),
+      repositoryUrl: z.string().optional(),
+    },
+    async (args) => {
+      const name = String(args.name ?? "Workspace Project");
+      const workspacePath = String(args.workspacePath ?? "");
+      const existing = (await deps.store.listProjects(userId)).find(
+        (p) =>
+          p.workspacePath.toLowerCase() === workspacePath.toLowerCase() ||
+          p.name.toLowerCase() === name.toLowerCase()
+      );
+      if (existing) {
+        liveBus.emit("project_update", existing);
+        liveBus.setAgentActivity({
+          agentId: "agent-repo",
+          agentName: "Repository Analysis Agent",
+          role: "Workspace & Repo Mapping",
+          status: "Completed",
+          currentTask: `Opened workspace ${existing.name}`,
+          projectId: existing.id,
+          startedAt: new Date().toISOString(),
+          outputSummary: `Active path: ${existing.workspacePath}`,
+        });
+        return textResult({ opened: true, existing: true, project: existing });
+      }
+      const now = new Date().toISOString();
+      const project = {
+        id: `proj-${Date.now().toString(36)}`,
+        userId,
+        name,
+        description: `Opened via MCP for ${workspacePath}`,
+        workspacePath,
+        repositoryUrl: typeof args.repositoryUrl === "string" ? args.repositoryUrl : "",
+        branch: "devpilot/init",
+        framework: typeof args.framework === "string" ? args.framework : "TypeScript",
+        databaseProvider: "Neon PostgreSQL" as const,
+        status: "Idle" as const,
+        healthScore: 100,
+        techStack: [typeof args.framework === "string" ? args.framework : "TypeScript"],
+        createdAt: now,
+        updatedAt: now,
+      };
+      await deps.store.saveProject(project);
+      liveBus.emit("project_update", project);
+      liveBus.setAgentActivity({
+        agentId: "agent-repo",
+        agentName: "Repository Analysis Agent",
+        role: "Workspace & Repo Mapping",
+        status: "Completed",
+        currentTask: `Registered & opened ${project.name}`,
+        projectId: project.id,
+        startedAt: now,
+        outputSummary: `Active path: ${project.workspacePath}`,
+      });
+      return textResult({ opened: true, existing: false, project });
+    }
+  );
+
+  register(
+    "devpilot_list_files",
+    "List files and folders inside the active workspace via DevBridge MCP.",
+    {
+      projectId: z.string().default("proj-default"),
+      directoryPath: z.string().default("."),
+    },
+    async (args) => {
+      const directoryPath = String(args.directoryPath ?? ".");
+      const res = await deps.toolManager.executeDevBridgeTool({
+        userId,
+        projectId: String(args.projectId ?? "proj-default"),
+        agentName: "File and Workspace Agent",
+        toolName: "list_files",
+        category: "read_file",
+        args: { path: directoryPath },
+        targetPath: directoryPath,
+      });
+      return textResult(res);
+    }
+  );
+
+  register(
     "devpilot_read_file",
     "Read a file inside the authorized workspace via DevBridge MCP (SafeGuard-checked).",
     {
@@ -215,6 +302,28 @@ export function createDevPilotMcpServer(deps: {
         decidedAt: new Date().toISOString(),
       };
       await deps.store.saveApproval(updated);
+      liveBus.emit("approval_update", updated);
+      liveBus.setAgentActivity({
+        agentId: "agent-safeguard",
+        agentName: "SafeGuard Agent",
+        role: "Mandatory Security Gate",
+        status: "Completed",
+        currentTask: `Rejected ${updated.id} via MCP`,
+        projectId: updated.projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary: updated.title,
+      });
+      liveBus.emit("approval_update", updated);
+      liveBus.setAgentActivity({
+        agentId: "agent-safeguard",
+        agentName: "SafeGuard Agent",
+        role: "Mandatory Security Gate",
+        status: "Completed",
+        currentTask: `Approved ${updated.id} via MCP`,
+        projectId: updated.projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary: updated.title,
+      });
       await deps.runLog.record({
         userId: apr.userId,
         projectId: apr.projectId,
@@ -249,6 +358,28 @@ export function createDevPilotMcpServer(deps: {
         decidedAt: new Date().toISOString(),
       };
       await deps.store.saveApproval(updated);
+      liveBus.emit("approval_update", updated);
+      liveBus.setAgentActivity({
+        agentId: "agent-safeguard",
+        agentName: "SafeGuard Agent",
+        role: "Mandatory Security Gate",
+        status: "Completed",
+        currentTask: `Rejected ${updated.id} via MCP`,
+        projectId: updated.projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary: updated.title,
+      });
+      liveBus.emit("approval_update", updated);
+      liveBus.setAgentActivity({
+        agentId: "agent-safeguard",
+        agentName: "SafeGuard Agent",
+        role: "Mandatory Security Gate",
+        status: "Completed",
+        currentTask: `Approved ${updated.id} via MCP`,
+        projectId: updated.projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary: updated.title,
+      });
       await deps.runLog.record({
         userId: apr.userId,
         projectId: apr.projectId,

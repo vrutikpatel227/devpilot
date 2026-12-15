@@ -1,6 +1,7 @@
 import { AuditLogRecord } from "../types/domain";
 import { maskSecrets } from "../security/secret-masker";
 import { DataStore } from "../db/store";
+import { liveBus } from "./event-bus";
 
 export class RunLogService {
   constructor(private readonly store: DataStore) {}
@@ -16,6 +17,7 @@ export class RunLogService {
       timestamp: new Date().toISOString(),
     };
     await this.store.addAuditLog(sanitized);
+    liveBus.emit("audit_log", sanitized);
     return sanitized;
   }
 

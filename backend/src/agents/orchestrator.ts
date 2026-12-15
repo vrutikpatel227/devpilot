@@ -2,6 +2,7 @@ import { DataStore } from "../db/store";
 import { TaskRecord } from "../types/domain";
 import { LLMAdapter } from "../services/llm-adapter";
 import { RunLogService } from "../services/runlog";
+import { liveBus } from "../services/event-bus";
 
 interface PlannedStep {
   agent: string;
@@ -139,6 +140,17 @@ export class DevPilotOrchestrator {
       }
     }
 
+    const startedAt = new Date().toISOString();
+    liveBus.setAgentActivity({
+      agentId: "agent-orchestrator",
+      agentName: "DevPilot Orchestrator",
+      role: "Main Development Coordinator",
+      status: "Working",
+      currentTask: `Analyzing & planning: "${params.request.slice(0, 80)}"`,
+      projectId: targetProjectId,
+      startedAt,
+    });
+
     const selected = this.selectSpecialistsForRequest(params.request);
 
     const llmOutcome = await this.llm.complete(
@@ -172,9 +184,32 @@ export class DevPilotOrchestrator {
             : undefined,
       };
       await this.store.saveTask(task);
+      liveBus.emit("task_update", task);
       createdTasks.push(task);
       prevId = task.id;
     }
+
+    liveBus.setAgentActivity({
+      agentId: "agent-planner",
+      agentName: "ProjectPlanner Agent",
+      role: "Requirements & Milestones",
+      status: "Completed",
+      currentTask: `Planned ${createdTasks.length} tasks for ${project?.name ?? targetProjectId}`,
+      projectId: targetProjectId,
+      startedAt,
+      outputSummary: createdTasks.map((t) => `${t.assignedAgent}: ${t.title}`).join(" | "),
+    });
+
+    liveBus.setAgentActivity({
+      agentId: "agent-orchestrator",
+      agentName: "DevPilot Orchestrator",
+      role: "Main Development Coordinator",
+      status: "Completed",
+      currentTask: `Delegated ${createdTasks.length} specialist tasks`,
+      projectId: targetProjectId,
+      startedAt,
+      outputSummary: `Active specialists: ${selected.map((s) => s.agent).join(", ")}`,
+    });
 
     await this.runLog.record({
       userId: params.userId,

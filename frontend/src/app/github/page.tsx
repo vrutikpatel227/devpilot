@@ -1,131 +1,90 @@
 "use client";
 
-import React from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  GitBranch,
-  GitPullRequest,
-  Lock,
-} from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertCircle, GitBranch, GitPullRequest, Lock, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
-import { Badge, Card, SectionHeader } from "@/components/ui/primitives";
-import { MOCK_BRANCHES, MOCK_PRS, MOCK_WORKFLOWS } from "@/data/mock-data";
+import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
-import { formatRelativeTime } from "@/lib/utils";
+import { apiFetch } from "@/lib/api";
+
+interface RepoItem {
+  id: number;
+  fullName: string;
+  defaultBranch: string;
+  private: boolean;
+  htmlUrl: string;
+}
 
 export default function GitHubPage() {
   const { activeProject } = useDevPilot();
+  const [repos, setRepos] = useState<RepoItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadRepos() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ repos: RepoItem[] }>("/api/github/repos");
+      setRepos(res.repos);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Configure GITHUB_TOKEN on backend to inspect repositories."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadRepos();
+  }, []);
 
   return (
     <AppShell>
       <SectionHeader
         title="GitHub"
-        description={`Connected repository, branches, pull requests, and CI workflows for ${activeProject.name}.`}
+        description={`Live GitHub integration for ${activeProject.name}.`}
         actions={
-          <Badge variant="success">
-            <Lock className="h-3 w-3" />
-            Main Branch Protected
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant="success">
+              <Lock className="h-3 w-3" />
+              Main Branch Protected
+            </Badge>
+            <Button size="sm" variant="secondary" loading={loading} onClick={loadRepos}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </div>
         }
       />
 
-      <div className="mb-6 rounded-xl border border-border-subtle bg-panel p-4 text-xs text-secondary">
-        <strong className="text-foreground">Git Safety Policy:</strong> DevPilot
-        always works on isolated <code className="font-mono text-accent">devpilot/task-*</code>{" "}
-        branches, requires SafeGuard approval before pushing, and never merges
-        pull requests automatically.
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Branches */}
-        <Card className="space-y-3">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <GitBranch className="h-4 w-4 text-accent" />
-            Branches
-          </h2>
-          <div className="space-y-2">
-            {MOCK_BRANCHES.map((b) => (
-              <div
-                key={b.name}
-                className="flex items-center justify-between rounded-lg border border-border-subtle bg-elevated p-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-semibold text-foreground">
-                      {b.name}
-                    </span>
-                    {b.isProtected && <Badge variant="warning">Protected</Badge>}
-                  </div>
-                  <p className="mt-1 truncate text-secondary">{b.lastCommit}</p>
-                </div>
-                <span className="shrink-0 text-muted">
-                  {formatRelativeTime(b.updatedAt)}
-                </span>
-              </div>
-            ))}
-          </div>
+      {error && (
+        <Card className="mb-5 flex items-center gap-2.5 border-warning/40 bg-warning/10 text-xs text-warning">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
         </Card>
+      )}
 
-        {/* Pull Requests */}
-        <Card className="space-y-3">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <GitPullRequest className="h-4 w-4 text-accent" />
-            Pull Requests
-          </h2>
-          <div className="space-y-2">
-            {MOCK_PRS.map((pr) => (
-              <div
-                key={pr.id}
-                className="rounded-lg border border-border-subtle bg-elevated p-3 text-xs space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-foreground">
-                    #{pr.id} {pr.title}
-                  </span>
-                  <Badge variant="outline">{pr.status}</Badge>
-                </div>
-                <p className="font-mono text-[11px] text-secondary">
-                  {pr.branch} → {pr.baseBranch} • {pr.filesChanged} files changed
-                </p>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      {/* GitHub Actions */}
-      <Card className="mt-6 space-y-3">
-        <h2 className="text-sm font-semibold">GitHub Actions Workflows</h2>
-        <div className="space-y-2">
-          {MOCK_WORKFLOWS.map((wf) => (
-            <div
-              key={wf.id}
-              className="flex flex-col justify-between gap-2 rounded-lg border border-border-subtle bg-elevated p-3 text-xs sm:flex-row sm:items-center"
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  {wf.status === "Success" ? (
-                    <CheckCircle2 className="h-4 w-4 text-success" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-error" />
-                  )}
-                  <span className="font-semibold text-foreground">{wf.name}</span>
-                  <Badge variant="outline" className="font-mono">
-                    {wf.branch}
-                  </Badge>
-                </div>
-                {wf.failureSummary && (
-                  <p className="mt-1 text-error">{wf.failureSummary}</p>
-                )}
-              </div>
-              <span className="text-muted">
-                {wf.duration} • {formatRelativeTime(wf.triggeredAt)}
+      <div className="grid gap-4 md:grid-cols-2">
+        {repos.map((r) => (
+          <Card key={r.id} className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 font-mono text-xs font-semibold">
+                <GitBranch className="h-4 w-4 text-accent" />
+                {r.fullName}
               </span>
+              <Badge variant="outline">{r.private ? "Private" : "Public"}</Badge>
             </div>
-          ))}
-        </div>
-      </Card>
+            <p className="text-xs text-secondary flex items-center gap-1.5">
+              <GitPullRequest className="h-3.5 w-3.5" />
+              Default branch: <code className="font-mono text-foreground">{r.defaultBranch}</code>
+            </p>
+          </Card>
+        ))}
+      </div>
     </AppShell>
   );
 }

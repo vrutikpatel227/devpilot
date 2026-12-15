@@ -3,6 +3,7 @@ import { SafeGuard } from "../security/safeguard";
 import { ApprovalRecord, OperationCategory } from "../types/domain";
 import { DevBridgeClient } from "./devbridge-client";
 import { RunLogService } from "./runlog";
+import { liveBus } from "./event-bus";
 
 export class ToolExecutionManager {
   constructor(
@@ -52,6 +53,18 @@ export class ToolExecutionManager {
         resolvedProjectId = project.id;
       }
     }
+    const startedAt = new Date().toISOString();
+    const agentSlug = params.agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    liveBus.setAgentActivity({
+      agentId: agentSlug,
+      agentName: params.agentName,
+      role: "Specialist Execution",
+      status: "Working",
+      currentTask: `Running ${params.toolName} on ${params.targetPath ?? params.command ?? resolvedProjectId}`,
+      projectId: resolvedProjectId,
+      startedAt,
+    });
+
     const workspaceRoot = project?.workspacePath;
 
     let approval: ApprovalRecord | undefined;
@@ -138,6 +151,16 @@ export class ToolExecutionManager {
         requestedAt: new Date().toISOString(),
       };
       await this.store.saveApproval(newApproval);
+      liveBus.emit("approval_update", newApproval);
+      liveBus.setAgentActivity({
+        agentId: agentSlug,
+        agentName: params.agentName,
+        role: "Specialist Execution",
+        status: "Waiting Approval",
+        currentTask: `Waiting SafeGuard approval ${newApproval.id} for ${params.toolName}`,
+        projectId: resolvedProjectId,
+        startedAt,
+      });
       await this.runLog.record({
         userId: params.userId,
         projectId: resolvedProjectId,
@@ -162,6 +185,29 @@ export class ToolExecutionManager {
     }
 
     const exec = await this.devBridge.callTool(params.toolName, params.args);
+
+    liveBus.setAgentActivity({
+      agentId: agentSlug,
+      agentName: params.agentName,
+      role: "Specialist Execution",
+      status: exec.ok ? "Completed" : "Failed",
+      currentTask: `${params.toolName} ${exec.ok ? "completed" : "failed"}`,
+      projectId: resolvedProjectId,
+      startedAt,
+      outputSummary: exec.ok ? "Executed via DevBridge MCP" : exec.error,
+    });
+
+    if (params.toolName === "run_command") {
+      liveBus.emit("terminal_output", {
+        id: `cmd-${Date.now()}`,
+        projectId: resolvedProjectId,
+        command: params.command ?? "",
+        cwd: workspaceRoot ?? "",
+        exitCode: exec.ok ? 0 : 1,
+        output: exec.ok ? exec.result : exec.error,
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     if (approval && approval.status === "Approved") {
       await this.store.saveApproval({ ...approval, consumed: true });

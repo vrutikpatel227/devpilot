@@ -16,12 +16,41 @@ import {
   ToastItem,
 } from "@/types/devpilot";
 import {
+  API_BASE_URL,
   apiFetch,
   BackendHealth,
   fetchBackendHealth,
   getAuthToken,
   setAuthToken,
 } from "@/lib/api";
+
+export interface LiveAgentActivity {
+  agentId: string;
+  agentName: string;
+  role: string;
+  status: "Idle" | "Working" | "Waiting Approval" | "Completed" | "Failed";
+  currentTask: string;
+  projectId?: string;
+  startedAt: string;
+  updatedAt: string;
+  outputSummary?: string;
+}
+
+export interface LiveEventItem {
+  type: string;
+  payload: unknown;
+  timestamp: string;
+}
+
+export interface LiveTerminalEntry {
+  id: string;
+  projectId: string;
+  command: string;
+  cwd: string;
+  exitCode: number;
+  output: unknown;
+  timestamp: string;
+}
 
 export interface AuthUser {
   id: string;
@@ -89,6 +118,10 @@ interface DevPilotContextValue {
   deleteAccount: () => Promise<void>;
   backendHealth: BackendHealth | null;
   refreshData: () => Promise<void>;
+  liveAgents: LiveAgentActivity[];
+  liveEvents: LiveEventItem[];
+  liveTerminalEntries: LiveTerminalEntry[];
+  sseConnected: boolean;
 }
 
 const DevPilotContext = createContext<DevPilotContextValue | null>(null);
@@ -115,6 +148,10 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   });
   const [authLoading, setAuthLoading] = useState(true);
   const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
+  const [liveAgents, setLiveAgents] = useState<LiveAgentActivity[]>([]);
+  const [liveEvents, setLiveEvents] = useState<LiveEventItem[]>([]);
+  const [liveTerminalEntries, setLiveTerminalEntries] = useState<LiveTerminalEntry[]>([]);
+  const [sseConnected, setSseConnected] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -198,6 +235,85 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshData();
   }, [refreshData]);
+
+  // Real-time SSE subscription for zero-refresh live updates
+  useEffect(() => {
+    if (!mockUser.signedIn) return;
+    const es = new EventSource(`${API_BASE_URL}/api/events`);
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as LiveEventItem;
+        if (parsed.type === "snapshot") {
+          const snap = parsed.payload as {
+            agents?: LiveAgentActivity[];
+            recentEvents?: LiveEventItem[];
+          };
+          if (snap.agents) setLiveAgents(snap.agents);
+          if (snap.recentEvents) setLiveEvents(snap.recentEvents);
+          return;
+        }
+
+        setLiveEvents((prev) => [parsed, ...prev].slice(0, 40));
+
+        if (parsed.type === "agent_update") {
+          const act = parsed.payload as LiveAgentActivity;
+          setLiveAgents((prev) => {
+            const idx = prev.findIndex((a) => a.agentId === act.agentId);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = act;
+              return next;
+            }
+            return [act, ...prev];
+          });
+        } else if (parsed.type === "project_update") {
+          const proj = parsed.payload as Project;
+          setProjects((prev) => {
+            const exists = prev.some((p) => p.id === proj.id);
+            return exists
+              ? prev.map((p) => (p.id === proj.id ? proj : p))
+              : [proj, ...prev];
+          });
+          setActiveProjectId(proj.id);
+          pushToast({
+            title: `Workspace switched: ${proj.name}`,
+            description: proj.workspacePath,
+            variant: "info",
+          });
+        } else if (parsed.type === "task_update") {
+          const task = parsed.payload as DevTask;
+          setTasks((prev) => {
+            const exists = prev.some((t) => t.id === task.id);
+            return exists
+              ? prev.map((t) => (t.id === task.id ? task : t))
+              : [task, ...prev];
+          });
+        } else if (parsed.type === "approval_update") {
+          const apr = parsed.payload as ApprovalRequest;
+          setApprovals((prev) => {
+            const exists = prev.some((a) => a.id === apr.id);
+            return exists
+              ? prev.map((a) => (a.id === apr.id ? apr : a))
+              : [apr, ...prev];
+          });
+        } else if (parsed.type === "audit_log") {
+          const log = parsed.payload as AuditLogEntry;
+          setAuditLogs((prev) => [log, ...prev].slice(0, 100));
+        } else if (parsed.type === "terminal_output") {
+          const term = parsed.payload as LiveTerminalEntry;
+          setLiveTerminalEntries((prev) => [term, ...prev]);
+        }
+      } catch {
+        // Ignore malformed SSE frame
+      }
+    };
+    return () => {
+      es.close();
+      setSseConnected(false);
+    };
+  }, [mockUser.signedIn, pushToast]);
 
   const activeProject =
     projects.find((p) => p.id === activeProjectId) ??
@@ -481,6 +597,10 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         deleteAccount,
         backendHealth,
         refreshData,
+        liveAgents,
+        liveEvents,
+        liveTerminalEntries,
+        sseConnected,
       }}
     >
       <MotionConfig reducedMotion="user">{children}</MotionConfig>

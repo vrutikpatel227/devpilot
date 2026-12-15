@@ -26,6 +26,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   PlugZap,
+  Radio,
   Rocket,
   Search,
   Settings,
@@ -37,12 +38,14 @@ import {
 import { cn } from "@/lib/utils";
 import { useDevPilot } from "@/context/devpilot-context";
 import { Badge, Button } from "@/components/ui/primitives";
+import { DevPilotLogo } from "@/components/ui/devpilot-logo";
 
 const NAV_GROUPS = [
   {
     label: "Workspace",
     items: [
       { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+      { href: "/live", label: "Live Agents", icon: Radio },
       { href: "/workspace", label: "AI Workspace", icon: MessageSquareCode },
       { href: "/projects", label: "Projects", icon: FolderKanban },
       { href: "/tasks", label: "Tasks", icon: CheckSquare },
@@ -204,13 +207,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex h-14 items-center justify-between border-b border-border-subtle px-3">
           <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg">
-              <Cpu className="h-4 w-4" />
-            </div>
+            <DevPilotLogo size={28} />
             {!sidebarCollapsed && (
               <div className="leading-none">
                 <span className="text-sm font-semibold tracking-tight">DevPilot</span>
-                <span className="block text-[10px] text-muted">MCP Platform</span>
+                <span className="block text-[10px] text-muted">AI Agent System</span>
               </div>
             )}
           </Link>
@@ -296,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <div className="flex h-14 items-center justify-between border-b border-border-subtle px-4">
                 <Link href="/" className="flex items-center gap-2">
-                  <Cpu className="h-5 w-5 text-accent" />
+                  <DevPilotLogo size={26} />
                   <span className="font-semibold">DevPilot</span>
                 </Link>
                 <button

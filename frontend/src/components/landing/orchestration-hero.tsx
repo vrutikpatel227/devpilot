@@ -22,6 +22,7 @@ import {
   Server,
 } from "lucide-react";
 import { Badge } from "@/components/ui/primitives";
+import { DevPilotLogo } from "@/components/ui/devpilot-logo";
 
 type NodeState = "idle" | "thinking" | "active" | "handoff" | "completed";
 
@@ -345,9 +346,59 @@ export function OrchestrationHero() {
       </div>
 
       <div className="grid lg:grid-cols-12">
-        {/* Orbital Network Canvas */}
+        {/* Mobile Responsive Orchestration View (<640px) */}
+        <div className="space-y-3 bg-background/70 p-4 sm:hidden">
+          <div className="surface-card flex items-center justify-between rounded-xl border-accent/45 px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <DevPilotLogo size={26} />
+              <div>
+                <p className="font-mono text-[11px] font-semibold text-foreground">
+                  DEVPILOT CORE
+                </p>
+                <p className="text-[10px] font-medium text-accent">
+                  {current.coreStatus}
+                </p>
+              </div>
+            </div>
+            <Badge variant="accent" dot>
+              Stage {current.stage}/7
+            </Badge>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {AGENT_NODES.map((node) => {
+              const Icon = node.icon;
+              const state: NodeState = current.nodeStates[node.id] ?? "idle";
+              const st = STATE_STYLES[state];
+              const isInspected = inspectedNodeId === node.id;
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  onClick={() =>
+                    setInspectedNodeId(isInspected ? null : node.id)
+                  }
+                  className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                    st.border
+                  } ${st.bg} ${isInspected ? "ring-2 ring-accent/60" : ""}`}
+                >
+                  {state === "completed" ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+                  ) : (
+                    <Icon className={`h-3.5 w-3.5 shrink-0 ${st.text}`} />
+                  )}
+                  <span className="truncate text-[11px] font-medium text-foreground">
+                    {node.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Desktop & Tablet Orbital Network Canvas (>=640px) */}
         <div
-          className="relative h-[450px] overflow-hidden bg-background/80 lg:col-span-8"
+          className="relative hidden h-[450px] overflow-hidden bg-background/80 sm:block lg:col-span-8"
           style={{
             backgroundImage:
               "radial-gradient(circle at 50% 50%, rgba(0,229,195,0.07) 0%, transparent 62%)",

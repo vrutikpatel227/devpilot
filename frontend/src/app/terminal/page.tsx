@@ -1,149 +1,134 @@
 "use client";
 
 import React, { useState } from "react";
-import { Play, ShieldAlert, Terminal as TerminalIcon, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Play, ShieldAlert, Terminal as TerminalIcon } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
-
-interface TerminalEntry {
-  id: string;
-  command: string;
-  cwd: string;
-  exitCode: number;
-  duration: string;
-  output: string[];
-  approvalRequired?: boolean;
-}
-
-const INITIAL_HISTORY: TerminalEntry[] = [
-  {
-    id: "cmd-1",
-    command: "pnpm test -- tests/catalog.unit.test.ts",
-    cwd: "C:\\devpilot-workspace\\shopsphere-web",
-    exitCode: 0,
-    duration: "1.9s",
-    output: [
-      "✓ tests/catalog.unit.test.ts (42 tests) 1.9s",
-      "Test Files  1 passed (1)",
-      "Tests       42 passed (42)",
-    ],
-  },
-  {
-    id: "cmd-2",
-    command: "pnpm test -- tests/checkout.integration.test.ts",
-    cwd: "C:\\devpilot-workspace\\shopsphere-web",
-    exitCode: 1,
-    duration: "3.4s",
-    output: [
-      "✕ POST /api/webhooks/stripe returns 200 for valid signature",
-      "  Expected: 200, Received: 400 (Webhook signature verification failed)",
-      "Test Files  1 failed (1)",
-    ],
-  },
-];
+import { apiFetch } from "@/lib/api";
 
 export default function TerminalPage() {
-  const { activeProject, pushToast } = useDevPilot();
-  const [history, setHistory] = useState<TerminalEntry[]>(INITIAL_HISTORY);
-  const [command, setCommand] = useState("pnpm run build");
+  const { activeProject, liveTerminalEntries, pushToast } = useDevPilot();
+  const [command, setCommand] = useState("node -v");
+  const [running, setRunning] = useState(false);
+  const [pendingApprovalId, setPendingApprovalId] = useState<string | null>(null);
 
-  function handleRun(e: React.FormEvent) {
+  async function handleRun(e: React.FormEvent, approvalId?: string) {
     e.preventDefault();
     const trimmed = command.trim();
     if (!trimmed) return;
-
-    const entry: TerminalEntry = {
-      id: `cmd-${Date.now()}`,
-      command: trimmed,
-      cwd: activeProject.workspacePath,
-      exitCode: 0,
-      duration: "0.0s (Simulated)",
-      approvalRequired: true,
-      output: [
-        `[SafeGuard Phase 1] Command "${trimmed}" queued for approval in ${activeProject.workspacePath}.`,
-        "[Notice] Real DevBridge terminal execution will be enabled in Phase 2.",
-      ],
-    };
-    setHistory((prev) => [entry, ...prev]);
-    pushToast({
-      title: "Command queued (Mock)",
-      description: "SafeGuard requires explicit approval before DevBridge executes.",
-      variant: "warning",
-    });
+    setRunning(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        requiresApproval?: boolean;
+        approvalId?: string;
+        error?: string;
+      }>("/api/terminal/run", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: activeProject.id,
+          command: trimmed,
+          approvalId,
+        }),
+      });
+      if (res.requiresApproval && res.approvalId) {
+        setPendingApprovalId(res.approvalId);
+        pushToast({
+          title: `SafeGuard Approval Required (${res.approvalId})`,
+          description: "Approve in /approvals, then click Run with Approval.",
+          variant: "warning",
+        });
+      } else if (!res.ok) {
+        pushToast({
+          title: "Command failed",
+          description: res.error ?? "DevBridge returned an error.",
+          variant: "error",
+        });
+      } else {
+        setPendingApprovalId(null);
+        pushToast({ title: "Command executed via DevBridge", variant: "success" });
+      }
+    } catch (err) {
+      pushToast({
+        title: "Terminal request failed",
+        description: err instanceof Error ? err.message : "Check backend.",
+        variant: "error",
+      });
+    } finally {
+      setRunning(false);
+    }
   }
 
   return (
     <AppShell>
       <SectionHeader
-        title="Terminal"
-        description={`Controlled DevBridge terminal output, exit codes, and command history for ${activeProject.name}.`}
-        actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setHistory([])}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Clear Output
-          </Button>
-        }
+        title="Live Terminal"
+        description={`Real DevBridge command execution (SafeGuard-gated) for ${activeProject.name}.`}
       />
 
-      <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-xs text-warning">
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>
-          <strong>SafeGuard Terminal Policy:</strong> Commands require explicit
-          user approval before execution via DevBridge MCP. Phase 1 simulates
-          output only and never claims unverified commands executed.
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-xs text-warning">
+        <span className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          Commands require SafeGuard approval before DevBridge executes them.
         </span>
+        {pendingApprovalId && (
+          <Link href="/approvals" className="font-semibold underline">
+            Approve {pendingApprovalId} →
+          </Link>
+        )}
       </div>
 
       <Card className="mb-5">
-        <form onSubmit={handleRun} className="flex flex-col gap-2 sm:flex-row">
+        <form onSubmit={(e) => handleRun(e)} className="flex flex-col gap-2 sm:flex-row">
           <div className="flex flex-1 items-center gap-2 rounded-lg border border-border-subtle bg-background px-3 py-2 font-mono text-xs">
             <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
-            <span className="hidden text-muted sm:inline">
-              {activeProject.workspacePath}&gt;
-            </span>
             <input
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="Enter command to request SafeGuard execution..."
+              placeholder="Enter command (e.g., node -v, pnpm test)"
               className="flex-1 bg-transparent text-foreground focus:outline-none"
             />
           </div>
-          <Button type="submit" size="md">
+          <Button type="submit" size="md" loading={running}>
             <Play className="h-3.5 w-3.5" />
-            Request Run (Mock)
+            Run Command
           </Button>
+          {pendingApprovalId && (
+            <Button
+              type="button"
+              variant="success"
+              size="md"
+              loading={running}
+              onClick={(e) => handleRun(e, pendingApprovalId)}
+            >
+              Run with {pendingApprovalId}
+            </Button>
+          )}
         </form>
       </Card>
 
       <div className="space-y-4">
-        {history.length === 0 ? (
+        {liveTerminalEntries.length === 0 ? (
           <Card className="py-10 text-center text-xs text-secondary">
-            Terminal output cleared.
+            No terminal commands executed yet in this session.
           </Card>
         ) : (
-          history.map((item) => (
+          liveTerminalEntries.map((item) => (
             <Card key={item.id} className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-foreground">
                   $ {item.command}
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] text-muted">
-                    {item.duration}
-                  </span>
-                  <Badge variant={item.exitCode === 0 ? "success" : "error"}>
-                    Exit {item.exitCode}
-                  </Badge>
-                </div>
+                <Badge variant={item.exitCode === 0 ? "success" : "error"}>
+                  Exit {item.exitCode}
+                </Badge>
               </div>
-              <p className="font-mono text-[11px] text-muted">cwd: {item.cwd}</p>
               <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-background p-3 font-mono text-xs leading-5 text-secondary">
-                {item.output.join("\n")}
+                {typeof item.output === "string"
+                  ? item.output
+                  : JSON.stringify(item.output, null, 2)}
               </pre>
             </Card>
           ))

@@ -3,8 +3,9 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowLeft, Cpu, LogOut, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, LogOut, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
+import { DevPilotLogo } from "@/components/ui/devpilot-logo";
 import { useDevPilot } from "@/context/devpilot-context";
 
 export default function AuthPage() {
@@ -84,9 +85,7 @@ export default function AuthPage() {
         <Card className="space-y-5 p-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-fg">
-                <Cpu className="h-4 w-4" />
-              </div>
+              <DevPilotLogo size={32} />
               <div>
                 <h1 className="text-base font-semibold">DevPilot Account</h1>
                 <p className="text-xs text-secondary">

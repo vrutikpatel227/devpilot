@@ -13,6 +13,7 @@ import { ToolExecutionManager } from "./services/tool-manager";
 import { DevPilotOrchestrator } from "./agents/orchestrator";
 import { createDevPilotMcpServer } from "./mcp/server";
 import { ProjectRecord } from "./types/domain";
+import { liveBus } from "./services/event-bus";
 
 const store = new DataStore();
 const runLog = new RunLogService(store);
@@ -201,6 +202,7 @@ app.post("/api/projects", async (req, res) => {
     updatedAt: now,
   };
   await store.saveProject(project);
+  liveBus.emit("project_update", project);
   res.status(201).json({ project });
 });
 
@@ -355,6 +357,114 @@ app.get("/api/devbridge/status", async (_req, res) => {
 app.post("/api/devbridge/connect", async (_req, res) => {
   const status = await devBridge.connect();
   res.json(status);
+});
+
+// Real-time Server-Sent Events (SSE) stream for live Dashboard updates
+app.get("/api/events", (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  res.write(
+    `data: ${JSON.stringify({
+      type: "snapshot",
+      payload: liveBus.getLiveSnapshot(),
+      timestamp: new Date().toISOString(),
+    })}\n\n`
+  );
+
+  liveBus.addClient(res);
+  const keepAlive = setInterval(() => {
+    res.write(": ping\n\n");
+  }, 25000);
+  req.on("close", () => clearInterval(keepAlive));
+});
+
+app.get("/api/agents/live", (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  res.json(liveBus.getLiveSnapshot());
+});
+
+// Real Workspace Files via DevBridge MCP
+app.get("/api/workspace/files", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const projectId =
+    typeof req.query.projectId === "string" ? req.query.projectId : "proj-default";
+  const dirPath =
+    typeof req.query.path === "string" ? req.query.path : ".";
+
+  const result = await toolManager.executeDevBridgeTool({
+    userId: claims.sub,
+    projectId,
+    agentName: "File and Workspace Agent",
+    toolName: "list_files",
+    category: "read_file",
+    args: { path: dirPath },
+    targetPath: dirPath,
+  });
+  if (!result.ok) {
+    res.status(503).json({ ok: false, error: result.error });
+    return;
+  }
+  res.json({ ok: true, result: result.result });
+});
+
+app.get("/api/workspace/file", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const projectId =
+    typeof req.query.projectId === "string" ? req.query.projectId : "proj-default";
+  const filePath =
+    typeof req.query.path === "string" ? req.query.path : "";
+  if (!filePath) {
+    res.status(400).json({ error: "path query parameter is required." });
+    return;
+  }
+  const result = await toolManager.executeDevBridgeTool({
+    userId: claims.sub,
+    projectId,
+    agentName: "File and Workspace Agent",
+    toolName: "read_file",
+    category: "read_file",
+    args: { path: filePath },
+    targetPath: filePath,
+  });
+  if (!result.ok) {
+    res.status(503).json({ ok: false, error: result.error });
+    return;
+  }
+  res.json({ ok: true, result: result.result });
+});
+
+// Real Terminal Execution via SafeGuard + DevBridge MCP
+app.post("/api/terminal/run", async (req, res) => {
+  const claims = requireAuth(req, res);
+  if (!claims) return;
+  const parsed = z
+    .object({
+      projectId: z.string().default("proj-default"),
+      command: z.string().min(1),
+      approvalId: z.string().optional(),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const result = await toolManager.executeDevBridgeTool({
+    userId: claims.sub,
+    projectId: parsed.data.projectId,
+    agentName: "Terminal and Command Agent",
+    toolName: "run_command",
+    category: "run_command",
+    args: { command: parsed.data.command },
+    command: parsed.data.command,
+    approvalId: parsed.data.approvalId,
+  });
+  res.json(result);
 });
 
 // GitHub Read-Only Overview
@@ -575,6 +685,29 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
     }
   }
 }
+
+app.get("/api/github/overview", async (req, res) => {
+  if (!github.isConfigured()) {
+    res.status(503).json({
+      error: "GITHUB_TOKEN is not configured in backend environment.",
+    });
+    return;
+  }
+  const owner = typeof req.query.owner === "string" ? req.query.owner : "";
+  const repo = typeof req.query.repo === "string" ? req.query.repo : "";
+  if (!owner || !repo) {
+    res.status(400).json({ error: "owner and repo query parameters are required." });
+    return;
+  }
+  try {
+    const overview = await github.getRepositoryOverview(owner, repo);
+    res.json(overview);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : "GitHub overview failed.",
+    });
+  }
+});
 
 // Streamable HTTP MCP Endpoint (Protected by DevPilot MCP Key via Header or /mcp/:mcpKey)
 app.post("/mcp", handleMcpRequest);

@@ -15,7 +15,6 @@ import { apiFetch } from "@/lib/api";
 
 export default function DebuggingPage() {
   const { errors, activeProject, pushToast } = useDevPilot();
-  const [lang, setLang] = useState<"en" | "hinglish">("en");
   const [errorInput, setErrorInput] = useState("");
   const [running, setRunning] = useState(false);
 
@@ -29,7 +28,7 @@ export default function DebuggingPage() {
         body: JSON.stringify({
           projectId: activeProject.id,
           errorMessage: errorInput.trim(),
-          language: lang,
+          language: "en",
         }),
       });
       setErrorInput("");
@@ -50,26 +49,6 @@ export default function DebuggingPage() {
       <SectionHeader
         title="Debugging"
         description={`Live Debugger & Error Explainer Agent diagnostics for ${activeProject.name}.`}
-        actions={
-          <div className="flex items-center gap-1 rounded-lg border border-border-subtle bg-panel p-1">
-            <button
-              onClick={() => setLang("en")}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                lang === "en" ? "bg-accent text-accent-fg font-semibold" : "text-secondary"
-              }`}
-            >
-              English
-            </button>
-            <button
-              onClick={() => setLang("hinglish")}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                lang === "hinglish" ? "bg-accent text-accent-fg font-semibold" : "text-secondary"
-              }`}
-            >
-              Hinglish
-            </button>
-          </div>
-        }
       />
 
       <Card className="mb-6">
@@ -108,11 +87,9 @@ export default function DebuggingPage() {
               <h2 className="text-sm font-semibold text-foreground">{err.title}</h2>
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="rounded-lg border border-border-subtle bg-secondary-bg p-3 text-xs">
-                  <p className="font-semibold text-ai">
-                    Root Cause ({lang === "en" ? "English" : "Hinglish"})
-                  </p>
+                  <p className="font-semibold text-ai">Root Cause</p>
                   <p className="mt-1 leading-relaxed text-foreground">
-                    {lang === "en" ? err.explanationEn : err.explanationHinglish}
+                    {err.explanationEn}
                   </p>
                 </div>
                 <div className="rounded-lg border border-border-subtle bg-secondary-bg p-3 text-xs space-y-2">

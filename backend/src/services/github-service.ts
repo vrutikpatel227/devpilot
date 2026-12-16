@@ -90,11 +90,22 @@ export class GitHubService {
     return new Octokit({ auth: token });
   }
 
+  async getAuthenticatedUser() {
+    const client = this.getClient(false);
+    const { data } = await client.users.getAuthenticated();
+    return {
+      login: data.login,
+      name: data.name ?? data.login,
+      avatarUrl: data.avatar_url,
+      htmlUrl: data.html_url,
+    };
+  }
+
   async listRepositories() {
     const client = this.getClient(false);
     const { data } = await client.repos.listForAuthenticatedUser({
       sort: "updated",
-      per_page: 25,
+      per_page: 50,
     });
     return data.map((r) => ({
       id: r.id,
@@ -105,6 +116,29 @@ export class GitHubService {
       htmlUrl: r.html_url,
       updatedAt: r.updated_at,
     }));
+  }
+
+  async createRepository(params: {
+    name: string;
+    description?: string;
+    isPrivate?: boolean;
+  }) {
+    const client = this.getClient(false);
+    const { data } = await client.repos.createForAuthenticatedUser({
+      name: params.name.trim(),
+      description: params.description?.trim() || "Created by DevPilot AI",
+      private: Boolean(params.isPrivate),
+      auto_init: true,
+    });
+    this.runtimeRepoUrl = data.html_url;
+    return {
+      id: data.id,
+      name: data.name,
+      fullName: data.full_name,
+      private: data.private,
+      defaultBranch: data.default_branch,
+      htmlUrl: data.html_url,
+    };
   }
 
   async getRepositoryOverview(owner: string, repo: string) {

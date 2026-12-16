@@ -1266,8 +1266,17 @@ app.delete("/api/config/devbridge", async (_req, res) => {
 });
 
 // Optional Dashboard GitHub Configuration (.env remains optional)
-app.get("/api/config/github", (_req, res) => {
-  res.json(github.getStatus());
+app.get("/api/config/github", async (_req, res) => {
+  const status = github.getStatus();
+  let user: unknown = undefined;
+  if (status.hasToken) {
+    try {
+      user = await github.getAuthenticatedUser();
+    } catch {
+      user = undefined;
+    }
+  }
+  res.json({ ...status, user });
 });
 
 app.post("/api/config/github", async (req, res) => {
@@ -1282,15 +1291,41 @@ app.post("/api/config/github", async (req, res) => {
     return;
   }
 
+  const prev = await store.getAppSetting<{ repoUrl?: string; token?: string | null }>(
+    "github_config"
+  );
+  const nextRepoUrl =
+    parsed.data.repoUrl !== undefined ? parsed.data.repoUrl : prev?.repoUrl;
+  const nextToken =
+    parsed.data.token !== undefined && parsed.data.token.trim().length > 0
+      ? parsed.data.token.trim()
+      : prev?.token ?? undefined;
+
   github.setRuntimeConfig({
-    repoUrl: parsed.data.repoUrl,
-    token: parsed.data.token,
+    repoUrl: nextRepoUrl,
+    token: nextToken,
   });
   const status = github.getStatus();
   await store.saveAppSetting("github_config", {
     repoUrl: status.repoUrl,
-    token: parsed.data.token?.trim() || null,
+    token: nextToken || null,
   });
+
+  let user: unknown = undefined;
+  if (status.hasToken) {
+    try {
+      user = await github.getAuthenticatedUser();
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? `GitHub token error: ${err.message}`
+            : "Invalid GitHub token.",
+        status,
+      });
+      return;
+    }
+  }
 
   let overview: unknown = undefined;
   if (status.parsedRepo) {
@@ -1305,7 +1340,7 @@ app.post("/api/config/github", async (req, res) => {
           err instanceof Error
             ? `GitHub repo error: ${err.message}`
             : "Could not access GitHub repository.",
-        status,
+        status: { ...status, user },
       });
       return;
     }
@@ -1317,14 +1352,44 @@ app.post("/api/config/github", async (req, res) => {
     projectName: "DevPilot System",
     agentName: "GitHub Agent",
     toolName: "devpilot_connect_github",
-    actionSummary: `Connected GitHub (${status.repoUrl || "token"}) from dashboard`,
+    actionSummary: `Connected GitHub (${status.repoUrl || "account"}) from dashboard`,
     inputSummary: `repo=${status.repoUrl || "account"}, token=${status.hasToken ? "[REDACTED]" : "none"}`,
     resultSummary: "GitHub integration active",
     approvedByUser: true,
     status: "Success",
   });
 
-  res.json({ status, overview });
+  res.json({ status: { ...status, user }, overview });
+});
+
+app.post("/api/github/repos/create", async (req, res) => {
+  const parsed = z
+    .object({
+      name: z.string().min(2).max(100),
+      description: z.string().optional(),
+      isPrivate: z.boolean().default(false),
+    })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const repo = await github.createRepository(parsed.data);
+    const prev = await store.getAppSetting<{ token?: string | null }>("github_config");
+    await store.saveAppSetting("github_config", {
+      repoUrl: repo.htmlUrl,
+      token: prev?.token ?? null,
+    });
+    res.status(201).json({ repo });
+  } catch (err) {
+    res.status(400).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : "Could not create repository. Make sure your GitHub token has 'repo' scope.",
+    });
+  }
 });
 
 app.delete("/api/config/github", async (_req, res) => {

@@ -8,10 +8,13 @@ import {
   GitBranch,
   GitPullRequest,
   Lock,
+  Plus,
   RefreshCw,
   Save,
+  Search,
   Send,
   Trash2,
+  UserCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
@@ -24,6 +27,21 @@ interface GitHubStatus {
   source: "dashboard" | "env" | "none";
   repoUrl: string;
   parsedRepo: { owner: string; repo: string } | null;
+  user?: {
+    login: string;
+    name: string;
+    avatarUrl?: string;
+    htmlUrl?: string;
+  };
+}
+
+interface AccountRepo {
+  id: number;
+  name: string;
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+  htmlUrl: string;
 }
 
 interface RepoOverview {
@@ -59,6 +77,14 @@ export default function GitHubPage() {
   const [token, setToken] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const [accountRepos, setAccountRepos] = useState<AccountRepo[]>([]);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [showCreateRepo, setShowCreateRepo] = useState(false);
+  const [newRepoName, setNewRepoName] = useState("");
+  const [newRepoDesc, setNewRepoDesc] = useState("");
+  const [newRepoPrivate, setNewRepoPrivate] = useState(false);
+  const [creatingRepo, setCreatingRepo] = useState(false);
+
   const [overview, setOverview] = useState<RepoOverview | null>(null);
   const [files, setFiles] = useState<RepoFileItem[]>([]);
   const [currentDir, setCurrentDir] = useState("");
@@ -73,12 +99,24 @@ export default function GitHubPage() {
   const [commitContent, setCommitContent] = useState("# Updated by DevPilot\n");
   const [committing, setCommitting] = useState(false);
 
+  // Quick Pull Request
+  const [creatingPr, setCreatingPr] = useState(false);
+
   async function loadAll(overrideRepoUrl?: string) {
     setLoading(true);
     setError(null);
     try {
       const st = await apiFetch<GitHubStatus>("/api/config/github");
       setStatus(st);
+
+      if (st.hasToken) {
+        apiFetch<{ repos: AccountRepo[] }>("/api/github/repos")
+          .then((r) => setAccountRepos(r.repos))
+          .catch(() => setAccountRepos([]));
+      } else {
+        setAccountRepos([]);
+      }
+
       const targetUrl = overrideRepoUrl ?? st.repoUrl;
       if (targetUrl || st.parsedRepo) {
         const q = targetUrl ? `?repoUrl=${encodeURIComponent(targetUrl)}` : "";
@@ -123,8 +161,10 @@ export default function GitHubPage() {
       if (res.overview) setOverview(res.overview);
       setToken("");
       pushToast({
-        title: "GitHub Connected",
-        description: res.status.repoUrl || "Token saved.",
+        title: res.status.user
+          ? `Connected as @${res.status.user.login}`
+          : "GitHub Connected",
+        description: res.status.repoUrl || "Account repositories loaded.",
         variant: "success",
       });
       await loadAll(res.status.repoUrl);
@@ -137,10 +177,70 @@ export default function GitHubPage() {
     }
   }
 
+  async function handleSelectRepo(targetUrl: string) {
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ status: GitHubStatus; overview?: RepoOverview }>(
+        "/api/config/github",
+        {
+          method: "POST",
+          body: JSON.stringify({ repoUrl: targetUrl }),
+        }
+      );
+      setStatus(res.status);
+      setCurrentDir("");
+      setSelectedFile(null);
+      await loadAll(targetUrl);
+      pushToast({ title: "Repository Selected", description: targetUrl, variant: "success" });
+    } catch (err) {
+      pushToast({
+        title: "Failed to open repository",
+        description: err instanceof Error ? err.message : "Error",
+        variant: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateRepo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newRepoName.trim()) return;
+    setCreatingRepo(true);
+    try {
+      const res = await apiFetch<{ repo: AccountRepo }>("/api/github/repos/create", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newRepoName.trim(),
+          description: newRepoDesc.trim() || undefined,
+          isPrivate: newRepoPrivate,
+        }),
+      });
+      setShowCreateRepo(false);
+      setNewRepoName("");
+      setNewRepoDesc("");
+      pushToast({
+        title: `Created ${res.repo.fullName}`,
+        description: "Repository created on your GitHub account and selected.",
+        variant: "success",
+      });
+      await loadAll(res.repo.htmlUrl);
+    } catch (err) {
+      pushToast({
+        title: "Create repository failed",
+        description: err instanceof Error ? err.message : "Check token 'repo' permissions.",
+        variant: "error",
+      });
+    } finally {
+      setCreatingRepo(false);
+    }
+  }
+
   async function handleDisconnect() {
     try {
       const st = await apiFetch<GitHubStatus>("/api/config/github", { method: "DELETE" });
       setStatus(st);
+      setAccountRepos([]);
       setOverview(null);
       setFiles([]);
       setSelectedFile(null);
@@ -219,11 +319,45 @@ export default function GitHubPage() {
     }
   }
 
+  async function handleCreatePr() {
+    setCreatingPr(true);
+    try {
+      const res = await apiFetch<{ number: number; title: string; htmlUrl: string }>(
+        "/api/github/pr",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: `DevPilot updates from ${commitBranch}`,
+            head: commitBranch.trim(),
+          }),
+        }
+      );
+      pushToast({
+        title: `Pull Request #${res.number} Opened`,
+        description: res.title,
+        variant: "success",
+      });
+      await loadAll();
+    } catch (err) {
+      pushToast({
+        title: "PR creation failed",
+        description: err instanceof Error ? err.message : "Ensure commits exist on branch.",
+        variant: "error",
+      });
+    } finally {
+      setCreatingPr(false);
+    }
+  }
+
+  const filteredRepos = accountRepos.filter((r) =>
+    r.fullName.toLowerCase().includes(repoSearch.trim().toLowerCase())
+  );
+
   return (
     <AppShell>
       <SectionHeader
         title="GitHub"
-        description={`Direct GitHub integration for ${activeProject.name} — paste your repo link & optional token right here (no .env needed).`}
+        description={`Connect your GitHub account or repository link for ${activeProject.name} — create repos, browse code, commit safely, and open PRs.`}
         actions={
           <div className="flex items-center gap-2">
             <Badge variant="success">
@@ -238,20 +372,25 @@ export default function GitHubPage() {
         }
       />
 
-      {/* Connect GitHub Form (Zero .env Required) */}
+      {/* Connect GitHub Account / Repository */}
       <Card className="mb-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
           <div>
             <h2 className="text-sm font-semibold text-foreground">
-              Connect GitHub Repository (Direct Dashboard Setup)
+              Connect GitHub Account or Repository (Zero .env Required)
             </h2>
             <p className="text-xs text-secondary">
-              Paste your repository link to browse files/branches/PRs. Add a Personal Access Token (PAT) to let DevPilot create branches, commit code, and open PRs.
+              Paste your GitHub Personal Access Token (PAT) to manage all your repositories &amp; create new ones, or paste any public repository URL.
             </p>
           </div>
-          {status?.configured ? (
+          {status?.user ? (
             <Badge variant="success" dot>
-              {status.hasToken ? "Read & Write Connected" : "Public Read Connected"}
+              <UserCheck className="h-3 w-3" />
+              @{status.user.login}
+            </Badge>
+          ) : status?.configured ? (
+            <Badge variant="success" dot>
+              {status.hasToken ? "Account Connected" : "Public Read Connected"}
             </Badge>
           ) : (
             <Badge variant="outline">Not Connected</Badge>
@@ -261,7 +400,19 @@ export default function GitHubPage() {
         <form onSubmit={handleConnectGitHub} className="grid gap-3 md:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-secondary">
-              GitHub Repository URL
+              GitHub Personal Access Token (for full account access, create repo, commits, PRs)
+            </label>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={status?.hasToken ? "Token saved (paste new to replace)" : "ghp_... or github_pat_..."}
+              className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-secondary">
+              Repository URL (Optional if connecting account token)
             </label>
             <input
               type="text"
@@ -271,23 +422,22 @@ export default function GitHubPage() {
               className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-secondary">
-              GitHub Token (Optional for public read; required for commits/PRs)
-            </label>
-            <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="ghp_... or github_pat_..."
-              className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-            />
-          </div>
           <div className="flex flex-wrap items-center gap-2 md:col-span-2">
             <Button type="submit" size="sm" loading={saving}>
               <Save className="h-3.5 w-3.5" />
               Save &amp; Connect GitHub
             </Button>
+            {status?.hasToken && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setShowCreateRepo((v) => !v)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Create New Repository
+              </Button>
+            )}
             {status?.configured && (
               <Button type="button" size="sm" variant="danger" onClick={handleDisconnect}>
                 <Trash2 className="h-3.5 w-3.5" />
@@ -296,7 +446,92 @@ export default function GitHubPage() {
             )}
           </div>
         </form>
+
+        {/* Create New Repository Form */}
+        {showCreateRepo && (
+          <form
+            onSubmit={handleCreateRepo}
+            className="grid gap-3 rounded-xl border border-accent/30 bg-secondary-bg p-4 md:grid-cols-3"
+          >
+            <div>
+              <label className="mb-1 block text-xs font-medium text-secondary">
+                New Repository Name
+              </label>
+              <input
+                required
+                value={newRepoName}
+                onChange={(e) => setNewRepoName(e.target.value)}
+                placeholder="prod-audit-ai"
+                className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-1.5 font-mono text-xs text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-secondary">
+                Description (Optional)
+              </label>
+              <input
+                value={newRepoDesc}
+                onChange={(e) => setNewRepoDesc(e.target.value)}
+                placeholder="Created by DevPilot AI"
+                className="w-full rounded-lg border border-border-subtle bg-elevated px-3 py-1.5 text-xs text-foreground"
+              />
+            </div>
+            <div className="flex items-end gap-3">
+              <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer pb-1.5">
+                <input
+                  type="checkbox"
+                  checked={newRepoPrivate}
+                  onChange={(e) => setNewRepoPrivate(e.target.checked)}
+                />
+                Private
+              </label>
+              <Button type="submit" size="sm" loading={creatingRepo}>
+                Create Repo
+              </Button>
+            </div>
+          </form>
+        )}
       </Card>
+
+      {/* Account Repositories Picker */}
+      {accountRepos.length > 0 && (
+        <Card className="mb-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Your GitHub Repositories ({accountRepos.length})
+            </h2>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+              <input
+                value={repoSearch}
+                onChange={(e) => setRepoSearch(e.target.value)}
+                placeholder="Search repository..."
+                className="w-full rounded-lg border border-border-subtle bg-elevated py-1.5 pl-8 pr-3 text-xs text-foreground"
+              />
+            </div>
+          </div>
+          <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+            {filteredRepos.map((r) => {
+              const isSelected = status?.repoUrl === r.htmlUrl;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => handleSelectRepo(r.htmlUrl)}
+                  className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 text-left text-xs cursor-pointer transition-colors ${
+                    isSelected
+                      ? "border-accent bg-accent/12 text-foreground"
+                      : "border-border-subtle bg-secondary-bg text-secondary hover:border-border-strong hover:text-foreground"
+                  }`}
+                >
+                  <span className="truncate font-mono font-medium">{r.fullName}</span>
+                  <Badge variant="outline">{r.private ? "Private" : "Public"}</Badge>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {error && (
         <Card className="mb-5 flex items-center gap-2.5 border-warning/40 bg-warning/10 text-xs text-warning">
@@ -387,7 +622,7 @@ export default function GitHubPage() {
             )}
           </div>
 
-          {/* Commit File on Safe Branch + Open PRs */}
+          {/* Commit File on Safe Branch + Open PR */}
           <div className="space-y-4 lg:col-span-5">
             <Card className="space-y-3">
               <h3 className="text-sm font-semibold text-foreground">
@@ -430,10 +665,22 @@ export default function GitHubPage() {
                     className="w-full rounded-lg border border-border-subtle bg-elevated p-2.5 font-mono text-foreground"
                   />
                 </div>
-                <Button type="submit" size="sm" loading={committing}>
-                  <Send className="h-3.5 w-3.5" />
-                  Commit to Branch
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" size="sm" loading={committing}>
+                    <Send className="h-3.5 w-3.5" />
+                    Commit to Branch
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    loading={creatingPr}
+                    onClick={handleCreatePr}
+                  >
+                    <GitPullRequest className="h-3.5 w-3.5" />
+                    Open PR
+                  </Button>
+                </div>
               </form>
             </Card>
 

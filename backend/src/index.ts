@@ -32,7 +32,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "8mb" }));
 
 function getAuthUser(req: express.Request) {
   const auth = req.headers.authorization;
@@ -299,6 +299,18 @@ app.post("/api/workspace/chat", async (req, res) => {
         )
         .max(12)
         .default([]),
+      attachments: z
+        .array(
+          z.object({
+            name: z.string(),
+            mimeType: z.string(),
+            kind: z.enum(["image", "pdf", "text"]),
+            dataUrl: z.string().optional(),
+            textContent: z.string().optional(),
+          })
+        )
+        .max(5)
+        .default([]),
     })
     .safeParse(req.body ?? {});
 
@@ -352,11 +364,38 @@ ONLY if the user explicitly asks to perform an action on their project files, te
 - Create multi-agent sprint plan: {"action":"plan_tasks","request":"..."}
 For normal questions or explanations, just reply directly in clear text/markdown without any JSON action block.`;
 
-  const userPrompt = historyText
-    ? `Recent conversation:\n${historyText}\n\nCurrent user message:\n${parsed.data.message}`
+  const attachmentNotes = parsed.data.attachments
+    .map((att) => {
+      if (att.kind === "text" && att.textContent) {
+        return `--- Attached File: ${att.name} ---\n${att.textContent.slice(0, 6000)}`;
+      }
+      if (att.kind === "pdf") {
+        let extracted = att.textContent?.trim() || "";
+        if (!extracted && att.dataUrl) {
+          const b64 = att.dataUrl.split(",")[1] || "";
+          const raw = Buffer.from(b64, "base64").toString("latin1");
+          const matches = raw.match(/\(([^()]{3,160})\)/g) || [];
+          extracted = matches
+            .map((m) => m.slice(1, -1))
+            .filter((s) => /[a-zA-Z0-9]/.test(s))
+            .slice(0, 120)
+            .join(" ");
+        }
+        return `--- Attached PDF: ${att.name} ---\n${extracted ? extracted.slice(0, 4000) : "(PDF binary attached — describe what you want fixed or generated from this document.)"}`;
+      }
+      return `--- Attached Image Reference: ${att.name} (${att.mimeType}) ---`;
+    })
+    .join("\n\n");
+
+  const baseMessage = attachmentNotes
+    ? `${parsed.data.message}\n\n${attachmentNotes}`
     : parsed.data.message;
 
-  const llmRes = await llm.complete(systemPrompt, userPrompt);
+  const userPrompt = historyText
+    ? `Recent conversation:\n${historyText}\n\nCurrent user message:\n${baseMessage}`
+    : baseMessage;
+
+  const llmRes = await llm.complete(systemPrompt, userPrompt, parsed.data.attachments);
 
   let replyText = llmRes.text.trim();
   let actionPayload: Record<string, unknown> | null = null;

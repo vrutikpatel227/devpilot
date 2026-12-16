@@ -38,6 +38,14 @@ const OPENAI_COMPAT_URLS: Record<string, string> = {
   deepseek: "https://api.deepseek.com/v1/chat/completions",
 };
 
+export interface LLMAttachment {
+  name: string;
+  mimeType: string;
+  kind: "image" | "pdf" | "text";
+  dataUrl?: string;
+  textContent?: string;
+}
+
 export interface LLMCompletionResult {
   usedExternalModel: boolean;
   provider: string;
@@ -134,7 +142,8 @@ export class LLMAdapter {
     model: string,
     apiKey: string,
     systemPrompt: string,
-    userPrompt: string
+    userPrompt: string,
+    imageAttachments: LLMAttachment[] = []
   ): Promise<{ ok: boolean; status: number; text: string; error?: string }> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -145,6 +154,21 @@ export class LLMAdapter {
       headers["X-Title"] = "DevPilot AI";
     }
 
+    const supportsVision =
+      provider === "openai" || provider === "openrouter" || provider === "custom";
+    const userContent: unknown =
+      supportsVision && imageAttachments.length > 0
+        ? [
+            { type: "text", text: userPrompt },
+            ...imageAttachments
+              .filter((img) => img.dataUrl)
+              .map((img) => ({
+                type: "image_url",
+                image_url: { url: img.dataUrl },
+              })),
+          ]
+        : userPrompt;
+
     const res = await fetch(endpoint, {
       method: "POST",
       headers,
@@ -152,7 +176,7 @@ export class LLMAdapter {
         model,
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
+          { role: "user", content: userContent },
         ],
         temperature: 0.2,
       }),
@@ -183,9 +207,14 @@ export class LLMAdapter {
     };
   }
 
-  async complete(systemPrompt: string, userPrompt: string): Promise<LLMCompletionResult> {
+  async complete(
+    systemPrompt: string,
+    userPrompt: string,
+    attachments: LLMAttachment[] = []
+  ): Promise<LLMCompletionResult> {
     const safeUserPrompt = maskSecrets(userPrompt);
     const active = this.resolveActiveConfig();
+    const imageAttachments = attachments.filter((a) => a.kind === "image" && a.dataUrl);
 
     if (active.source === "none") {
       return {
@@ -272,7 +301,8 @@ export class LLMAdapter {
         active.model,
         active.apiKey,
         systemPrompt,
-        safeUserPrompt
+        safeUserPrompt,
+        imageAttachments
       );
       if (first.ok) {
         return {
@@ -292,7 +322,8 @@ export class LLMAdapter {
           fallbackModel,
           active.apiKey,
           systemPrompt,
-          safeUserPrompt
+          safeUserPrompt,
+          imageAttachments
         );
         if (retry.ok) {
           return {

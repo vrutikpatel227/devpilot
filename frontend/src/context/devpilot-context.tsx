@@ -5,6 +5,7 @@ import { MotionConfig } from "framer-motion";
 import {
   ApprovalRequest,
   AuditLogEntry,
+  ChatAttachment,
   ChatMessage,
   DeploymentRecord,
   DevTask,
@@ -117,7 +118,7 @@ interface DevPilotContextValue {
   selectChat: (id: string) => void;
   deleteChat: (id: string) => void;
   clearAllChats: () => void;
-  sendChatMessage: (content: string) => Promise<void>;
+  sendChatMessage: (content: string, attachments?: ChatAttachment[]) => Promise<void>;
   isOrchestrating: boolean;
   testSuites: TestSuite[];
   runTestSuite: (id: string) => void;
@@ -593,9 +594,12 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
     pushToast({ title: "Project chats cleared", variant: "info" });
   }
 
-  async function sendChatMessage(content: string) {
+  async function sendChatMessage(content: string, attachments: ChatAttachment[] = []) {
     const trimmed = content.trim();
-    if (!trimmed || isOrchestrating) return;
+    if ((!trimmed && attachments.length === 0) || isOrchestrating) return;
+    const effectiveMessage =
+      trimmed ||
+      `Analyze the attached ${attachments.map((a) => a.name).join(", ")} and tell me what to fix or improve.`;
 
     let sessionId = activeChatId;
     if (!sessionId || !chatSessions.some((s) => s.id === sessionId)) {
@@ -603,7 +607,7 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
       const newSession: ChatSession = {
         id: sessionId,
         projectId: activeProject.id,
-        title: trimmed.slice(0, 38),
+        title: effectiveMessage.slice(0, 38),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         messages: [],
@@ -616,8 +620,9 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
       id: `msg-${Date.now()}`,
       projectId: activeProject.id,
       role: "user",
-      content: trimmed,
+      content: effectiveMessage,
       timestamp: new Date().toISOString(),
+      attachments: attachments.length > 0 ? attachments : undefined,
     };
 
     const currentHistory = (
@@ -652,8 +657,15 @@ export function DevPilotProvider({ children }: { children: React.ReactNode }) {
         method: "POST",
         body: JSON.stringify({
           projectId: activeProject.id,
-          message: trimmed,
+          message: effectiveMessage,
           history: currentHistory,
+          attachments: attachments.map((a) => ({
+            name: a.name,
+            mimeType: a.mimeType,
+            kind: a.kind,
+            dataUrl: a.dataUrl,
+            textContent: a.textContent,
+          })),
         }),
       });
 

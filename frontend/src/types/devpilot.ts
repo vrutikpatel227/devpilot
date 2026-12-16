@@ -94,12 +94,23 @@ export interface ApprovalRequest {
   decidedAt?: string;
 }
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: "image" | "pdf" | "text";
+  dataUrl?: string;
+  textContent?: string;
+}
+
 export interface ChatMessage {
   id: string;
   projectId: string;
   role: "user" | "orchestrator" | "system";
   content: string;
   timestamp: string;
+  attachments?: ChatAttachment[];
   planSteps?: {
     step: number;
     agent: string;

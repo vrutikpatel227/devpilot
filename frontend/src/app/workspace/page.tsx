@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bot,
   Check,
   ChevronDown,
   ChevronRight,
+  FileText,
+  Image as ImageIcon,
   Loader2,
   MessageSquarePlus,
+  Paperclip,
   Send,
   ShieldCheck,
   Sparkles,
@@ -24,6 +27,7 @@ import {
   TaskStatusBadge,
 } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
+import { ChatAttachment } from "@/types/devpilot";
 import { formatRelativeTime } from "@/lib/utils";
 
 const QUICK_PROMPTS = [
@@ -52,9 +56,12 @@ export default function AgentWorkspacePage() {
     decideApproval,
     backendHealth,
     sseConnected,
+    pushToast,
   } = useDevPilot();
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const projectSessions = chatSessions.filter(
     (s) => s.projectId === activeProject.id
@@ -77,11 +84,80 @@ export default function AgentWorkspacePage() {
   const pendingApprovals = approvals.filter((a) => a.status === "Pending");
   const bridgeConnected = Boolean(backendHealth?.devBridge?.connected);
 
+  async function processFiles(fileList: FileList | File[]) {
+    const incoming = Array.from(fileList).slice(0, 5 - attachments.length);
+    if (incoming.length === 0) return;
+
+    const loaded: ChatAttachment[] = [];
+    for (const file of incoming) {
+      if (file.size > 4 * 1024 * 1024) {
+        pushToast({
+          title: `${file.name} is too large`,
+          description: "Max 4 MB per attachment.",
+          variant: "warning",
+        });
+        continue;
+      }
+
+      const isImage = file.type.startsWith("image/");
+      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+      if (isImage) {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.readAsDataURL(file);
+        });
+        loaded.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType: file.type || "image/png",
+          size: file.size,
+          kind: "image",
+          dataUrl,
+        });
+      } else if (isPdf) {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.readAsDataURL(file);
+        });
+        loaded.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType: "application/pdf",
+          size: file.size,
+          kind: "pdf",
+          dataUrl,
+        });
+      } else {
+        const textContent = await file.text();
+        loaded.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType: file.type || "text/plain",
+          size: file.size,
+          kind: "text",
+          textContent: textContent.slice(0, 15000),
+        });
+      }
+    }
+
+    if (loaded.length > 0) {
+      setAttachments((prev) => [...prev, ...loaded].slice(0, 5));
+    }
+  }
+
+  function removeAttachment(id: string) {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  }
+
   function handleSend(e?: React.FormEvent) {
     e?.preventDefault();
-    if (!input.trim() || isOrchestrating) return;
-    sendChatMessage(input);
+    if ((!input.trim() && attachments.length === 0) || isOrchestrating) return;
+    sendChatMessage(input, attachments);
     setInput("");
+    setAttachments([]);
   }
 
   return (
@@ -220,6 +296,37 @@ export default function AgentWorkspacePage() {
                       </div>
                       <p className="whitespace-pre-wrap break-words">{msg.content}</p>
 
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {msg.attachments.map((att) =>
+                            att.kind === "image" && att.dataUrl ? (
+                              <a
+                                key={att.id}
+                                href={att.dataUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block overflow-hidden rounded-lg border border-border-subtle bg-background"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={att.dataUrl}
+                                  alt={att.name}
+                                  className="max-h-36 max-w-[200px] object-cover"
+                                />
+                              </a>
+                            ) : (
+                              <div
+                                key={att.id}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-background/80 px-2 py-1 font-mono text-[11px] text-foreground"
+                              >
+                                <FileText className="h-3 w-3 text-accent" />
+                                <span>{att.name}</span>
+                              </div>
+                            )
+                          )}
+                        </div>
+                      )}
+
                       {msg.planSteps && msg.planSteps.length > 0 && (
                         <div className="space-y-1.5 rounded-lg border border-border-subtle bg-panel p-2.5">
                           {msg.planSteps.map((st) => (
@@ -315,30 +422,103 @@ export default function AgentWorkspacePage() {
           {/* Composer */}
           <form
             onSubmit={handleSend}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files?.length) {
+                processFiles(e.dataTransfer.files);
+              }
+            }}
             className="border-t border-border-subtle bg-secondary-bg/80 p-3.5"
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.css,.html,.sql,.csv,.log"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  processFiles(e.target.files);
+                  e.target.value = "";
+                }
+              }}
+              className="hidden"
+            />
+
+            {attachments.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap gap-2">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="inline-flex items-center gap-2 rounded-lg border border-border-subtle bg-panel px-2.5 py-1.5 text-xs"
+                  >
+                    {att.kind === "image" && att.dataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        className="h-6 w-6 rounded object-cover"
+                      />
+                    ) : att.kind === "image" ? (
+                      <ImageIcon className="h-3.5 w-3.5 text-accent" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 text-accent" />
+                    )}
+                    <span className="max-w-[140px] truncate font-mono text-[11px] text-foreground">
+                      {att.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachment(att.id)}
+                      aria-label={`Remove ${att.name}`}
+                      className="text-muted hover:text-error cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="rounded-xl border border-border-subtle bg-panel p-2.5 focus-within:border-accent">
               <textarea
                 rows={2}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  const files = e.clipboardData?.files;
+                  if (files && files.length > 0) {
+                    processFiles(files);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     handleSend();
                   }
                 }}
-                placeholder="Ask anything, or say: Create file app.js, List files, Run tests..."
+                placeholder="Ask anything, attach PDF/image/code, or say: Create file app.js, Run tests..."
                 className="w-full resize-none bg-transparent text-xs text-foreground placeholder:text-muted focus:outline-none"
               />
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
-                <span className="text-[11px] text-muted">
-                  Enter to send • Shift+Enter for new line
-                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    Attach PDF / Image / Doc
+                  </Button>
+                  <span className="hidden text-[11px] text-muted sm:inline">
+                    Enter to send • Drag &amp; drop or Paste image
+                  </span>
+                </div>
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={!input.trim() || isOrchestrating}
+                  disabled={(!input.trim() && attachments.length === 0) || isOrchestrating}
                   loading={isOrchestrating}
                 >
                   <Send className="h-3.5 w-3.5" />

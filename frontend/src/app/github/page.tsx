@@ -447,6 +447,36 @@ export default function GitHubPage() {
           </div>
         </form>
 
+        <div className="rounded-xl border border-border-subtle bg-secondary-bg p-3 text-xs space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">
+              How to get your GitHub Token (4 Quick Steps):
+            </span>
+            <a
+              href="https://github.com/settings/tokens/new?scopes=repo&description=DevPilot+AI"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-accent hover:underline"
+            >
+              Open GitHub Token Generator →
+            </a>
+          </div>
+          <ol className="list-decimal space-y-0.5 pl-4 text-secondary">
+            <li>
+              Click <b>Open GitHub Token Generator</b> above (or go to GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic)).
+            </li>
+            <li>
+              Select <b>repo</b> scope (pre-selected via the link) and choose an expiration.
+            </li>
+            <li>
+              Click <b>Generate token</b> at the bottom and copy the <code className="font-mono text-foreground">ghp_...</code> token.
+            </li>
+            <li>
+              Paste it above and click <b>Save &amp; Connect GitHub</b>.
+            </li>
+          </ol>
+        </div>
+
         {/* Create New Repository Form */}
         {showCreateRepo && (
           <form

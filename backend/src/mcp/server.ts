@@ -640,16 +640,77 @@ export function createDevPilotMcpServer(deps: {
 
   register(
     "devpilot_list_repositories",
-    "List GitHub repositories accessible via the configured GITHUB_TOKEN.",
+    "List GitHub repositories accessible via the connected GitHub account.",
     {},
     async () => {
       if (!deps.github.isConfigured()) {
         return textResult({
-          error: "GITHUB_TOKEN is not configured in backend .env.",
+          error: "GitHub token is not configured. Add your GitHub token on the GitHub page (/github).",
         });
       }
       const repos = await deps.github.listRepositories();
       return textResult({ count: repos.length, repos });
+    }
+  );
+
+  register(
+    "devpilot_github_create_repo",
+    "Create a new repository on the user's connected GitHub account and select it as active.",
+    {
+      name: z.string().min(2),
+      description: z.string().optional(),
+      isPrivate: z.boolean().default(false),
+    },
+    async (args) => {
+      if (!deps.github.isConfigured()) {
+        return textResult({
+          error: "Connect your GitHub token on /github first.",
+        });
+      }
+      const repo = await deps.github.createRepository({
+        name: String(args.name ?? ""),
+        description: typeof args.description === "string" ? args.description : undefined,
+        isPrivate: Boolean(args.isPrivate),
+      });
+      return textResult({ created: true, repo });
+    }
+  );
+
+  register(
+    "devpilot_github_commit",
+    "Commit a file to a safe non-main branch on the connected GitHub repository.",
+    {
+      owner: z.string().optional(),
+      repo: z.string().optional(),
+      branch: z.string().default("devpilot/update"),
+      filePath: z.string().min(1),
+      content: z.string(),
+      message: z.string().default("Update via DevPilot MCP"),
+    },
+    async (args) => {
+      const status = deps.github.getStatus();
+      const owner =
+        typeof args.owner === "string" && args.owner
+          ? args.owner
+          : status.parsedRepo?.owner;
+      const repo =
+        typeof args.repo === "string" && args.repo
+          ? args.repo
+          : status.parsedRepo?.repo;
+      if (!owner || !repo) {
+        return textResult({
+          error: "No active GitHub repository. Select or create one on /github.",
+        });
+      }
+      const res = await deps.github.commitFile({
+        owner,
+        repo,
+        branch: String(args.branch ?? "devpilot/update"),
+        filePath: String(args.filePath ?? ""),
+        content: String(args.content ?? ""),
+        message: String(args.message ?? "Update via DevPilot MCP"),
+      });
+      return textResult({ committed: true, ...res });
     }
   );
 

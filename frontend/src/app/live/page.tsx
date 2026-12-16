@@ -1,13 +1,31 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Activity, Bot, Cpu, Radio, ShieldCheck } from "lucide-react";
+import { Activity, Bot, Check, Clock, Cpu, Radio, ShieldCheck, X } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { useDevPilot } from "@/context/devpilot-context";
 import { formatRelativeTime } from "@/lib/utils";
+
+function formatClock(iso?: string): string {
+  if (!iso) return "--:--:--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--:--:--";
+  return d.toLocaleTimeString([], { hour12: false });
+}
+
+function formatDuration(startIso?: string, endIso?: string, nowMs?: number): string {
+  if (!startIso) return "0s";
+  const start = new Date(startIso).getTime();
+  const end = endIso ? new Date(endIso).getTime() : nowMs ?? Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end)) return "0s";
+  const secs = Math.max(0, Math.round((end - start) / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  return `${mins}m ${secs % 60}s`;
+}
 
 function getAgentCardStyle(status: string) {
   if (status === "Working") {
@@ -56,20 +74,67 @@ function getAgentCardStyle(status: string) {
 }
 
 export default function LiveAgentMonitorPage() {
-  const { liveAgents, liveEvents, sseConnected, activeProject, approvals } =
-    useDevPilot();
+  const {
+    liveAgents,
+    liveEvents,
+    sseConnected,
+    activeProject,
+    approvals,
+    decideApproval,
+    tasks,
+  } = useDevPilot();
+  const [nowMs, setNowMs] = useState<number>(0);
 
-  const sortedAgents = [...liveAgents].sort(
+  useEffect(() => {
+    setNowMs(Date.now());
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const sortedLive = [...liveAgents].sort(
     (a, b) => (a.seq ?? 999) - (b.seq ?? 999)
   );
-  const orchestrator = sortedAgents.find(
-    (a) => a.agentId === "agent-orchestrator"
+  const orchestrator = sortedLive.find(
+    (a) => a.agentId === "agent-orchestrator" || a.agentId === "orchestrator"
   );
-  const subAgents = sortedAgents.filter(
-    (a) => a.agentId !== "agent-orchestrator"
+  const liveSubs = sortedLive.filter(
+    (a) => a.agentId !== "agent-orchestrator" && a.agentId !== "orchestrator"
   );
-  const nowWorking = sortedAgents.filter(
-    (a) => a.status === "Working" || a.status === "Waiting Approval"
+
+  // Merge active project tasks that haven't appeared in liveSubs yet so the full hierarchy under Orchestrator is always visible
+  const seenNames = new Set(liveSubs.map((a) => a.agentName.toLowerCase()));
+  const taskDerived = tasks
+    .filter(
+      (t) =>
+        t.projectId === activeProject.id &&
+        !seenNames.has(t.assignedAgent.toLowerCase())
+    )
+    .slice(0, 8)
+    .map((t, idx) => ({
+      seq: 500 + idx,
+      agentId: `task-${t.id}`,
+      agentName: t.assignedAgent,
+      role: t.title,
+      status: (t.status === "In Progress"
+        ? "Working"
+        : t.status === "Waiting for Approval"
+        ? "Waiting Approval"
+        : t.status === "Completed"
+        ? "Completed"
+        : t.status === "Failed"
+        ? "Failed"
+        : "Idle") as "Idle" | "Working" | "Waiting Approval" | "Completed" | "Failed",
+      currentTask: t.title,
+      projectId: t.projectId,
+      startedAt: t.startTime,
+      updatedAt: t.completionTime || t.startTime,
+      outputSummary: t.output,
+    }));
+
+  const subAgents = [...liveSubs, ...taskDerived];
+  const nowWorking = [orchestrator, ...subAgents].filter(
+    (a): a is NonNullable<typeof a> =>
+      Boolean(a && (a.status === "Working" || a.status === "Waiting Approval"))
   );
   const pendingApprovals = approvals.filter((a) => a.status === "Pending");
 
@@ -79,10 +144,16 @@ export default function LiveAgentMonitorPage() {
         title="Live Agent Activity Monitor"
         description={`Numbered execution sequence for ${activeProject.name} — see who is active right now and who ran 1st, 2nd, 3rd.`}
         actions={
-          <Badge variant={sseConnected ? "success" : "warning"} dot>
-            <Radio className="h-3 w-3" />
-            {sseConnected ? "Live Stream Connected" : "Connecting..."}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="font-mono">
+              <Clock className="h-3 w-3" />
+              {nowMs ? new Date(nowMs).toLocaleTimeString([], { hour12: false }) : "--:--:--"}
+            </Badge>
+            <Badge variant={sseConnected ? "success" : "warning"} dot>
+              <Radio className="h-3 w-3" />
+              {sseConnected ? "Live Stream Connected" : "Connecting..."}
+            </Badge>
+          </div>
         }
       />
 
@@ -207,9 +278,17 @@ export default function LiveAgentMonitorPage() {
                           {agent.outputSummary}
                         </p>
                       )}
-                      <p className="text-[10px] text-muted">
-                        Started {formatRelativeTime(agent.startedAt)} • Updated{" "}
-                        {formatRelativeTime(agent.updatedAt)}
+                      <p className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-muted">
+                        <span>Start: {formatClock(agent.startedAt)}</span>
+                        <span>•</span>
+                        <span>Updated: {formatClock(agent.updatedAt)}</span>
+                        <span>•</span>
+                        <span className="text-foreground">
+                          {agent.status === "Working" || agent.status === "Waiting Approval"
+                            ? `Running ${formatDuration(agent.startedAt, undefined, nowMs)}`
+                            : `Elapsed ${formatDuration(agent.startedAt, agent.updatedAt)}`}
+                        </span>
+                        <span>({formatRelativeTime(agent.updatedAt)})</span>
                       </p>
                     </Card>
                   </motion.div>
@@ -230,9 +309,36 @@ export default function LiveAgentMonitorPage() {
                 </span>
                 <Link href="/approvals">
                   <Button size="sm" variant="secondary">
-                    Review Now
+                    Review All
                   </Button>
                 </Link>
+              </div>
+              <div className="space-y-2">
+                {pendingApprovals.slice(0, 3).map((apr) => (
+                  <div
+                    key={apr.id}
+                    className="rounded-lg border border-amber-500/30 bg-panel p-2.5 text-xs space-y-2"
+                  >
+                    <p className="font-medium text-foreground truncate">{apr.title}</p>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        onClick={() => decideApproval(apr.id, "Approved")}
+                      >
+                        <Check className="h-3 w-3" />
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => decideApproval(apr.id, "Rejected")}
+                      >
+                        <X className="h-3 w-3" />
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </Card>
           )}

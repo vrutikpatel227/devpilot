@@ -88,6 +88,168 @@ export function createDevPilotMcpServer(deps: {
   );
 
   register(
+    "devpilot_update_task_status",
+    "Update a task's execution status (Pending, In Progress, Waiting Approval, Completed, Failed), record agent output, and update Live Agent Activity on the dashboard.",
+    {
+      taskId: z.string().min(2),
+      status: z.enum([
+        "Pending",
+        "In Progress",
+        "Waiting for Approval",
+        "Completed",
+        "Failed",
+      ]),
+      agentName: z.string().optional(),
+      output: z.string().optional(),
+      errorDetails: z.string().optional(),
+    },
+    async (args) => {
+      const taskId = String(args.taskId ?? "");
+      const existing = await deps.store.getTask(taskId);
+      if (!existing) {
+        return textResult({ error: `Task ${taskId} not found.` });
+      }
+      const nextStatus = args.status as
+        | "Pending"
+        | "In Progress"
+        | "Waiting for Approval"
+        | "Completed"
+        | "Failed";
+      const agentName =
+        typeof args.agentName === "string" && args.agentName.trim()
+          ? args.agentName.trim()
+          : existing.assignedAgent;
+      const updated = {
+        ...existing,
+        assignedAgent: agentName,
+        status: nextStatus,
+        output:
+          typeof args.output === "string" ? args.output : existing.output,
+        errorDetails:
+          typeof args.errorDetails === "string"
+            ? args.errorDetails
+            : existing.errorDetails,
+        completionTime:
+          nextStatus === "Completed" || nextStatus === "Failed"
+            ? new Date().toISOString()
+            : existing.completionTime,
+      };
+      await deps.store.saveTask(updated);
+
+      const liveStatus:
+        | "Idle"
+        | "Working"
+        | "Waiting Approval"
+        | "Completed"
+        | "Failed" =
+        nextStatus === "In Progress"
+          ? "Working"
+          : nextStatus === "Waiting for Approval"
+          ? "Waiting Approval"
+          : nextStatus === "Completed"
+          ? "Completed"
+          : nextStatus === "Failed"
+          ? "Failed"
+          : "Idle";
+
+      liveBus.setAgentActivity({
+        agentId: agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        agentName,
+        role: existing.title,
+        status: liveStatus,
+        currentTask: existing.title,
+        projectId: existing.projectId,
+        startedAt: existing.startTime || new Date().toISOString(),
+        outputSummary: updated.output,
+      });
+      liveBus.emit("task_update", updated);
+
+      await deps.runLog.record({
+        userId,
+        projectId: existing.projectId,
+        projectName: existing.projectId,
+        taskId: existing.id,
+        agentName,
+        toolName: "devpilot_update_task_status",
+        actionSummary: `${agentName} -> ${nextStatus}: ${existing.title}`,
+        inputSummary: `taskId=${existing.id}`,
+        resultSummary: updated.output || nextStatus,
+        approvedByUser: true,
+        status: nextStatus === "Failed" ? "Failed" : "Success",
+      });
+
+      return textResult({ updated: true, task: updated });
+    }
+  );
+
+  register(
+    "devpilot_dispatch_agent",
+    "Mark a specialist agent as Working on a project/task so it appears live on the DevPilot Live Agents dashboard.",
+    {
+      projectId: z.string().default("proj-default"),
+      agentName: z.string().min(2),
+      taskTitle: z.string().min(2),
+      taskId: z.string().optional(),
+      status: z
+        .enum(["Working", "Waiting Approval", "Completed", "Failed"])
+        .default("Working"),
+      outputSummary: z.string().optional(),
+    },
+    async (args) => {
+      const projectId = String(args.projectId ?? "proj-default");
+      const agentName = String(args.agentName ?? "Specialist Agent");
+      const taskTitle = String(args.taskTitle ?? "Executing task");
+      const status = (args.status as
+        | "Working"
+        | "Waiting Approval"
+        | "Completed"
+        | "Failed") ?? "Working";
+
+      if (typeof args.taskId === "string" && args.taskId.trim()) {
+        const t = await deps.store.getTask(args.taskId.trim());
+        if (t) {
+          const mapped =
+            status === "Working"
+              ? "In Progress"
+              : status === "Waiting Approval"
+              ? "Waiting for Approval"
+              : status === "Completed"
+              ? "Completed"
+              : "Failed";
+          const next = {
+            ...t,
+            status: mapped as typeof t.status,
+            output:
+              typeof args.outputSummary === "string"
+                ? args.outputSummary
+                : t.output,
+            completionTime:
+              mapped === "Completed" || mapped === "Failed"
+                ? new Date().toISOString()
+                : t.completionTime,
+          };
+          await deps.store.saveTask(next);
+          liveBus.emit("task_update", next);
+        }
+      }
+
+      const live = liveBus.setAgentActivity({
+        agentId: agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        agentName,
+        role: taskTitle,
+        status,
+        currentTask: taskTitle,
+        projectId,
+        startedAt: new Date().toISOString(),
+        outputSummary:
+          typeof args.outputSummary === "string" ? args.outputSummary : undefined,
+      });
+
+      return textResult({ dispatched: true, activity: live });
+    }
+  );
+
+  register(
     "devpilot_project_summary",
     "Get project metadata, workspace path, and database/DevBridge readiness.",
     {

@@ -39,6 +39,145 @@ function detectLanguage(filePath: string): string {
   return map[ext] || ext.toUpperCase() || "Code";
 }
 
+const JS_KEYWORDS = new Set([
+  "const", "let", "var", "function", "async", "await", "return", "import", "from",
+  "export", "default", "if", "else", "for", "while", "switch", "case", "break",
+  "try", "catch", "finally", "throw", "new", "class", "extends", "interface", "type",
+  "enum", "true", "false", "null", "undefined", "void", "typeof", "in", "of",
+  "def", "elif", "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
+]);
+
+function highlightLine(line: string, lang: string): React.ReactNode {
+  if (!line) return " ";
+  const trimmed = line.trimStart();
+
+  // Full-line comments
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("<!--") ||
+    trimmed.startsWith("-- ")
+  ) {
+    return <span className="text-[#6A9955] italic">{line}</span>;
+  }
+
+  // Tokenize strings, HTML tags, numbers, keywords, functions, and JSON keys
+  const tokenRegex =
+    /("(?:\\.|[^"\\])*"\s*:)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(<\/?[a-zA-Z0-9-]+)|(\b\d+(?:\.\d+)?(?:px|rem|em|%|ms|s)?\b)|(\b[a-zA-Z_$][a-zA-Z0-9_$-]*(?=\s*\())|(--[a-zA-Z0-9-]+)|(\b[a-zA-Z_$][a-zA-Z0-9_$]*\b)|([{}()[\]])/g;
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let k = 0;
+
+  while ((match = tokenRegex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(line.slice(lastIndex, match.index));
+    }
+    const [
+      full,
+      jsonKey,
+      strLit,
+      htmlTag,
+      numLit,
+      fnCall,
+      cssVar,
+      ident,
+      bracket,
+    ] = match;
+
+    if (jsonKey) {
+      const colonIdx = jsonKey.lastIndexOf(":");
+      parts.push(
+        <span key={k++}>
+          <span className="text-[#9CDCFE]">{jsonKey.slice(0, colonIdx)}</span>
+          <span className="text-[#D4D4D4]">:</span>
+        </span>
+      );
+    } else if (strLit) {
+      parts.push(
+        <span key={k++} className="text-[#CE9178]">
+          {strLit}
+        </span>
+      );
+    } else if (htmlTag) {
+      parts.push(
+        <span key={k++} className="text-[#569CD6]">
+          {htmlTag}
+        </span>
+      );
+    } else if (numLit) {
+      parts.push(
+        <span key={k++} className="text-[#B5CEA8]">
+          {numLit}
+        </span>
+      );
+    } else if (fnCall) {
+      parts.push(
+        <span
+          key={k++}
+          className={JS_KEYWORDS.has(fnCall) ? "text-[#C586C0]" : "text-[#DCDCAA]"}
+        >
+          {fnCall}
+        </span>
+      );
+    } else if (cssVar) {
+      parts.push(
+        <span key={k++} className="text-[#9CDCFE]">
+          {cssVar}
+        </span>
+      );
+    } else if (ident) {
+      if (JS_KEYWORDS.has(ident)) {
+        const isFlow =
+          ident === "return" ||
+          ident === "import" ||
+          ident === "from" ||
+          ident === "export" ||
+          ident === "default" ||
+          ident === "if" ||
+          ident === "else" ||
+          ident === "try" ||
+          ident === "catch" ||
+          ident === "await";
+        parts.push(
+          <span key={k++} className={isFlow ? "text-[#C586C0]" : "text-[#569CD6]"}>
+            {ident}
+          </span>
+        );
+      } else if (lang === "CSS" && line.includes(":") && line.indexOf(ident) < line.indexOf(":")) {
+        parts.push(
+          <span key={k++} className="text-[#9CDCFE]">
+            {ident}
+          </span>
+        );
+      } else {
+        parts.push(
+          <span key={k++} className="text-[#D4D4D4]">
+            {ident}
+          </span>
+        );
+      }
+    } else if (bracket) {
+      parts.push(
+        <span key={k++} className="text-[#FFD700]">
+          {bracket}
+        </span>
+      );
+    } else {
+      parts.push(full);
+    }
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < line.length) {
+    parts.push(line.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts : line;
+}
+
 function extractFilePayload(rawText: string): {
   code: string;
   size?: number;
@@ -208,6 +347,7 @@ export default function CodeWorkspacePage() {
   }
 
   const lines = fileContent.split(/\r?\n/);
+  const activeLang = detectLanguage(selectedFilePath);
 
   return (
     <AppShell>
@@ -395,8 +535,8 @@ export default function CodeWorkspacePage() {
                       <td className="w-12 select-none border-r border-white/[0.06] pr-3 text-right text-[11px] text-slate-500">
                         {idx + 1}
                       </td>
-                      <td className="whitespace-pre pl-4 pr-4 text-[#E2E8F0]">
-                        {line || " "}
+                      <td className="whitespace-pre pl-4 pr-4 text-[#D4D4D4]">
+                        {highlightLine(line, activeLang)}
                       </td>
                     </tr>
                   ))}

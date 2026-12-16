@@ -992,7 +992,7 @@ app.post("/api/deployments/prepare", async (req, res) => {
   const parsed = z
     .object({
       projectId: z.string().default("proj-default"),
-      provider: z.enum(["Vercel", "Render"]).default("Render"),
+      provider: z.string().min(2).max(60).default("Render"),
       environment: z.enum(["Preview", "Production"]).default("Production"),
     })
     .safeParse(req.body ?? {});
@@ -1045,7 +1045,7 @@ app.get("/api/config/deployment", async (_req, res) => {
 app.post("/api/config/deployment", async (req, res) => {
   const parsed = z
     .object({
-      provider: z.enum(["Render", "Vercel", "Netlify", "Railway", "Custom"]).default("Render"),
+      provider: z.string().min(2).max(60).default("Render"),
       deployHookUrl: z.string().url(),
       projectUrl: z.string().optional(),
     })
